@@ -9,6 +9,7 @@ import httpx
 import pandas as pd
 
 from finance_app.config import get_settings
+from finance_app.ingest.http import _REAL_HTTPX_CLIENT, get_shared_client, get_with_retry
 
 FINNHUB_BASE = "https://finnhub.io/api/v1"
 
@@ -40,11 +41,16 @@ def _get_json(
         return None
     q = {**params, "token": key}
     try:
-        with httpx.Client(timeout=60.0, trust_env=False) as client:
-            resp = client.get(f"{FINNHUB_BASE}{path}", params=q)
-            if resp.status_code != 200:
-                return None
-            return resp.json()
+        if httpx.Client is _REAL_HTTPX_CLIENT:
+            resp = get_with_retry(
+                get_shared_client(30.0), f"{FINNHUB_BASE}{path}", params=q
+            )
+        else:
+            with httpx.Client(timeout=60.0, trust_env=False) as client:
+                resp = get_with_retry(client, f"{FINNHUB_BASE}{path}", params=q)
+        if resp.status_code != 200:
+            return None
+        return resp.json()
     except (httpx.HTTPError, ValueError):
         return None
 

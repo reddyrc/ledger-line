@@ -1,4 +1,10 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import {
@@ -27,6 +33,7 @@ import {
   fetchShortInterest,
   fetchSymbolContext,
   refreshScreen,
+  searchSymbols,
   type EarningsPrimary,
   type PricePrimary,
   type ScreenQuery,
@@ -118,6 +125,16 @@ export function selectionBounds(sel: RangeSelection): DateBounds {
 /** @deprecated Use startForPreset */
 export function startForRange(range: RangePreset): string | undefined {
   return startForPreset(range);
+}
+
+export function useSymbolSearch(q: string, enabled = true) {
+  return useQuery({
+    queryKey: ["symbol-search", q],
+    queryFn: ({ signal }) => searchSymbols(q, 8, signal),
+    enabled: enabled && q.trim().length > 0,
+    staleTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
+  });
 }
 
 export function useAppConfig() {
@@ -290,6 +307,7 @@ export function useTechnicals(
   symbol: string,
   bounds: DateBounds,
   priceSource: PricePrimary = "tiingo",
+  enabled = true,
 ) {
   return useQuery({
     queryKey: [
@@ -309,15 +327,15 @@ export function useTechnicals(
         },
         signal,
       ),
-    enabled: Boolean(symbol),
+    enabled: Boolean(symbol) && enabled,
   });
 }
 
-export function useFundamentals(symbol: string) {
+export function useFundamentals(symbol: string, enabled = true) {
   return useQuery({
     queryKey: ["fundamentals", symbol],
     queryFn: ({ signal }) => fetchFundamentals(symbol, {}, signal),
-    enabled: Boolean(symbol),
+    enabled: Boolean(symbol) && enabled,
   });
 }
 
@@ -325,6 +343,7 @@ export function useValuationHistory(
   symbol: string,
   bounds: DateBounds,
   earningsSource: EarningsPrimary = "finnhub",
+  enabled = true,
 ) {
   return useQuery({
     queryKey: [
@@ -344,11 +363,15 @@ export function useValuationHistory(
         },
         signal,
       ),
-    enabled: Boolean(symbol),
+    enabled: Boolean(symbol) && enabled,
   });
 }
 
-export function useShortInterest(symbol: string, bounds: DateBounds) {
+export function useShortInterest(
+  symbol: string,
+  bounds: DateBounds,
+  enabled = true,
+) {
   return useQuery({
     queryKey: [
       "short-interest",
@@ -362,15 +385,20 @@ export function useShortInterest(symbol: string, bounds: DateBounds) {
         { start: bounds.start, end: bounds.end },
         signal,
       ),
-    enabled: Boolean(symbol),
+    enabled: Boolean(symbol) && enabled,
   });
 }
 
-export function usePeers(symbol: string, limit = 12, extra: string[] = []) {
+export function usePeers(
+  symbol: string,
+  limit = 12,
+  extra: string[] = [],
+  enabled = true,
+) {
   return useQuery({
     queryKey: ["peers", symbol, limit, extra],
     queryFn: ({ signal }) => fetchPeers(symbol, { limit, extra }, signal),
-    enabled: Boolean(symbol),
+    enabled: Boolean(symbol) && enabled,
   });
 }
 
@@ -602,6 +630,7 @@ export function useScreen(query: ScreenQuery) {
   return useQuery({
     queryKey: ["screen", query],
     queryFn: ({ signal }) => fetchScreen(query, signal),
+    placeholderData: keepPreviousData,
   });
 }
 

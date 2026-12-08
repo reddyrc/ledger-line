@@ -45,6 +45,7 @@ import { SymbolSectionNav } from "../components/SymbolSectionNav";
 import { TechnicalsPanel } from "../components/TechnicalsPanel";
 import { TiingoNewsPanel } from "../components/TiingoNewsPanel";
 import { ValuationHistoryPanel } from "../components/ValuationHistoryPanel";
+import { useNearViewport } from "../hooks/useNearViewport";
 import { useSectionRange } from "../hooks/useSectionRange";
 import { normalizeTicker } from "../lib/format";
 import { useSeo } from "../lib/seo";
@@ -158,21 +159,35 @@ export function SymbolPage() {
     writeCompareTickers(symbol, cleaned);
   }
 
+  const [valuationRef, valuationVisible] = useNearViewport<HTMLElement>();
+  const [shortRef, shortVisible] = useNearViewport<HTMLElement>();
+  const [peersRef, peersVisible] = useNearViewport<HTMLElement>();
+  const [optionsRef, optionsVisible] = useNearViewport<HTMLElement>();
+  const [rollingRef, rollingVisible] = useNearViewport<HTMLElement>();
+  const [technicalsRef, technicalsVisible] = useNearViewport<HTMLElement>();
+  const [fundamentalsRef, fundamentalsVisible] = useNearViewport<HTMLElement>();
+
   const metrics = useMetrics(symbol, bounds, benchmark, pricePrimary);
   const context = useSymbolContext(symbol, pricePrimary);
   const technicals = useTechnicals(
     symbol,
     technicalsRange.bounds,
     pricePrimary,
+    technicalsVisible,
   );
-  const fundamentals = useFundamentals(symbol);
+  const fundamentals = useFundamentals(symbol, fundamentalsVisible);
   const valuation = useValuationHistory(
     symbol,
     valuationRange.bounds,
     earningsPrimary,
+    valuationVisible,
   );
-  const shortInterest = useShortInterest(symbol, shortInterestRange.bounds);
-  const peers = usePeers(symbol, 12, customPeers);
+  const shortInterest = useShortInterest(
+    symbol,
+    shortInterestRange.bounds,
+    shortVisible,
+  );
+  const peers = usePeers(symbol, 12, customPeers, peersVisible);
 
   const error =
     history.error ||
@@ -456,10 +471,10 @@ export function SymbolPage() {
         )}
       </section>
 
-      <section id="valuation" className="symbol-section">
+      <section id="valuation" ref={valuationRef} className="symbol-section">
         <ValuationHistoryPanel
           data={valuation.data}
-          loading={valuation.isLoading}
+          loading={valuation.isLoading || !valuationVisible}
           rangeControls={
             <SectionRangeControls
               label="Valuation"
@@ -474,10 +489,10 @@ export function SymbolPage() {
         />
       </section>
 
-      <section id="short-interest" className="symbol-section">
+      <section id="short-interest" ref={shortRef} className="symbol-section">
         <ShortInterestPanel
           data={shortInterest.data}
-          loading={shortInterest.isLoading}
+          loading={shortInterest.isLoading || !shortVisible}
           rangeControls={
             <SectionRangeControls
               label="Short interest"
@@ -492,42 +507,50 @@ export function SymbolPage() {
         />
       </section>
 
-      <section id="peers" className="symbol-section">
+      <section id="peers" ref={peersRef} className="symbol-section">
         <PeerComparisonPanel
           data={peers.data}
-          loading={peers.isLoading}
+          loading={peers.isLoading || !peersVisible}
           customPeers={customPeers}
           onCustomPeersChange={setCustomPeers}
         />
       </section>
 
-      <section id="options" className="symbol-section">
-        <OptionsSummaryPanel symbol={symbol} />
+      <section id="options" ref={optionsRef} className="symbol-section">
+        {optionsVisible ? (
+          <OptionsSummaryPanel symbol={symbol} />
+        ) : (
+          <div className="panel"><div className="chart-skeleton skeleton-block" /></div>
+        )}
       </section>
 
-      <section id="rolling-risk" className="symbol-section">
-        <RollingRiskPanel
-          symbol={symbol}
-          bounds={rollingRange.bounds}
-          rangeControls={
-            <SectionRangeControls
-              label="Rolling risk"
-              selection={rollingRange.selection}
-              isOverridden={rollingRange.isOverridden}
-              onPreset={rollingRange.selectPreset}
-              onCustomMode={rollingRange.selectCustomMode}
-              onCustomChange={rollingRange.setCustom}
-              onFollowGlobal={rollingRange.followGlobal}
-            />
-          }
-        />
+      <section id="rolling-risk" ref={rollingRef} className="symbol-section">
+        {rollingVisible ? (
+          <RollingRiskPanel
+            symbol={symbol}
+            bounds={rollingRange.bounds}
+            rangeControls={
+              <SectionRangeControls
+                label="Rolling risk"
+                selection={rollingRange.selection}
+                isOverridden={rollingRange.isOverridden}
+                onPreset={rollingRange.selectPreset}
+                onCustomMode={rollingRange.selectCustomMode}
+                onCustomChange={rollingRange.setCustom}
+                onFollowGlobal={rollingRange.followGlobal}
+              />
+            }
+          />
+        ) : (
+          <div className="panel"><div className="chart-skeleton skeleton-block" /></div>
+        )}
       </section>
 
-      <section id="technicals" className="symbol-section">
+      <section id="technicals" ref={technicalsRef} className="symbol-section">
         <TechnicalsPanel
           series={technicals.data?.series ?? []}
           latest={technicals.data?.latest}
-          loading={technicals.isLoading}
+          loading={technicals.isLoading || !technicalsVisible}
           rangeControls={
             <SectionRangeControls
               label="Technicals"
@@ -543,10 +566,10 @@ export function SymbolPage() {
       </section>
 
       <div className="two-col">
-        <section id="fundamentals" className="symbol-section">
+        <section id="fundamentals" ref={fundamentalsRef} className="symbol-section">
           <FundamentalsPanel
             data={fundamentals.data}
-            loading={fundamentals.isLoading}
+            loading={fundamentals.isLoading || !fundamentalsVisible}
           />
         </section>
         <section id="news" className="symbol-section">

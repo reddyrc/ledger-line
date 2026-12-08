@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import threading
 from typing import Optional
 
 import pandas as pd
@@ -15,6 +16,38 @@ from finance_app.ingest.prices_yfinance import fetch_yfinance_ohlcv
 EMPTY_OHLCV = pd.DataFrame(
     columns=["date", "open", "high", "low", "close", "adj_close", "volume"]
 )
+
+_INFLIGHT_GUARD = threading.Lock()
+_INFLIGHT_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _symbol_lock(symbol: str) -> threading.Lock:
+    with _INFLIGHT_GUARD:
+        lock = _INFLIGHT_LOCKS.get(symbol)
+        if lock is None:
+            lock = threading.Lock()
+            _INFLIGHT_LOCKS[symbol] = lock
+        return lock
+
+
+def _validate_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop obviously corrupt OHLCV bars before persisting to SQLite."""
+    if df.empty:
+        return df
+    out = df.copy()
+    dates = pd.to_datetime(out["date"], errors="coerce")
+    tomorrow = pd.Timestamp.now(tz=None).normalize() + pd.Timedelta(days=1)
+    mask = dates.notna() & (dates <= tomorrow)
+    close = pd.to_numeric(out["close"], errors="coerce")
+    mask &= close.notna() & (close > 0)
+    if "high" in out.columns and "low" in out.columns:
+        high = pd.to_numeric(out["high"], errors="coerce")
+        low = pd.to_numeric(out["low"], errors="coerce")
+        mask &= high.isna() | low.isna() | (high >= low)
+    if "volume" in out.columns:
+        vol = pd.to_numeric(out["volume"], errors="coerce")
+        mask &= vol.isna() | (vol >= 0)
+    return out.loc[mask].reset_index(drop=True)
 
 
 def _cache_fresh(symbol: str) -> bool:
@@ -82,29 +115,44 @@ def get_or_fetch_ohlcv(
     primary = normalize_price_primary(
         price_primary, default=get_settings().price_primary_normalized
     )
-    cached = load_ohlcv(symbol)  # full series for coverage checks
 
-    coverage_gap = False
-    if start and not cached.empty:
-        if pd.to_datetime(cached["date"].min()) > pd.to_datetime(start):
-            coverage_gap = True
+    with _symbol_lock(symbol):
+        cached = load_ohlcv(symbol)  # full series for coverage checks
 
-    needs_fetch = (
-        force_refresh
-        or not _cache_fresh(symbol)
-        or cached.empty
-        or coverage_gap
-        or _needs_primary_upgrade(symbol, cached, primary)
-    )
-    if needs_fetch:
-        # Always pull full history from the provider so source tags rewrite the
-        # whole series (range filters apply after cache load below).
-        df, source = _fetch_with_fallback(
-            symbol, start=None, end=None, primary=primary
+        coverage_gap = False
+        if start and not cached.empty:
+            if pd.to_datetime(cached["date"].min()) > pd.to_datetime(start):
+                coverage_gap = True
+
+        needs_upgrade = _needs_primary_upgrade(symbol, cached, primary)
+        needs_fetch = (
+            force_refresh
+            or not _cache_fresh(symbol)
+            or cached.empty
+            or coverage_gap
+            or needs_upgrade
         )
-        if not df.empty:
-            upsert_ohlcv(df, symbol, source=source)
-            cached = load_ohlcv(symbol)
+        if needs_fetch:
+            # Incremental delta when we already have a healthy series for this primary;
+            # otherwise pull full history so source tags rewrite cleanly.
+            fetch_start: Optional[str] = None
+            if (
+                not force_refresh
+                and not cached.empty
+                and not coverage_gap
+                and not needs_upgrade
+            ):
+                max_dt = pd.to_datetime(cached["date"].max(), errors="coerce")
+                if pd.notna(max_dt):
+                    fetch_start = (max_dt - pd.Timedelta(days=5)).strftime("%Y-%m-%d")
+
+            df, source = _fetch_with_fallback(
+                symbol, start=fetch_start, end=None, primary=primary
+            )
+            df = _validate_ohlcv(df)
+            if not df.empty:
+                upsert_ohlcv(df, symbol, source=source)
+                cached = load_ohlcv(symbol)
 
     if start or end:
         cached = load_ohlcv(symbol, start=start, end=end)

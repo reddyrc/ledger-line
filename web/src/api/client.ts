@@ -73,6 +73,24 @@ export type AppConfigResponse = {
   fmp_configured: boolean;
 };
 
+export type SymbolSearchItem = {
+  ticker: string;
+  name: string;
+  sector: string;
+};
+
+export type SymbolSearchResponse = {
+  query: string;
+  results: SymbolSearchItem[];
+};
+
+export function searchSymbols(q: string, limit = 8, signal?: AbortSignal) {
+  return getJson<SymbolSearchResponse>(
+    `/symbols/search${qs({ q, limit: String(limit) })}`,
+    signal,
+  );
+}
+
 export function fetchAppConfig(signal?: AbortSignal) {
   return getJson<AppConfigResponse>("/config", signal);
 }

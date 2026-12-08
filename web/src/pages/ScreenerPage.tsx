@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 
 import type { ScreenQuery } from "../api/client";
 import { useRefreshScreen, useScreen, useScreenSectors } from "../api/hooks";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { fmtCompact, fmtNum, fmtPct, fmtPrice } from "../lib/format";
 import { useSeo } from "../lib/seo";
 
@@ -41,19 +42,24 @@ export function ScreenerPage() {
   const [order, setOrder] = useState<"asc" | "desc">("desc");
   const [refreshLimit, setRefreshLimit] = useState("25");
 
+  const dq = useDebouncedValue(q, 250);
+  const dPeMax = useDebouncedValue(peMax, 250);
+  const dRoeMin = useDebouncedValue(roeMin, 250);
+  const dMomoMin = useDebouncedValue(momoMin, 250);
+
   const query: ScreenQuery = useMemo(
     () => ({
-      q: q.trim() || undefined,
+      q: dq.trim() || undefined,
       sector: sector || undefined,
-      pe_max: parseOptionalNumber(peMax),
-      roe_min: parseOptionalNumber(roeMin),
-      momentum_12m_min: parseOptionalNumber(momoMin),
+      pe_max: parseOptionalNumber(dPeMax),
+      roe_min: parseOptionalNumber(dRoeMin),
+      momentum_12m_min: parseOptionalNumber(dMomoMin),
       sort,
       order,
       limit: 100,
       offset: 0,
     }),
-    [q, sector, peMax, roeMin, momoMin, sort, order],
+    [dq, sector, dPeMax, dRoeMin, dMomoMin, sort, order],
   );
 
   const screen = useScreen(query);

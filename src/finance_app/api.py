@@ -9,8 +9,10 @@ from finance_app.config import (
     normalize_earnings_primary,
     normalize_price_primary,
 )
+from finance_app.db import list_known_symbols
 from finance_app.ingest.fred import DEFAULT_SERIES
 from finance_app.ingest.prices_tiingo import tiingo_configured
+from finance_app.universe import load_sp500
 from finance_app.metrics.option_strategies import (
     strategies_scan,
     strategy_detail,
@@ -85,6 +87,55 @@ def get_app_config() -> dict:
         "earnings_primary": settings.earnings_primary_normalized,
         "fmp_configured": settings.fmp_configured,
     }
+
+
+@router.get("/symbols/search")
+def search_symbols(
+    q: str = Query("", description="Ticker or company name prefix/substring"),
+    limit: int = Query(10, ge=1, le=25),
+) -> dict:
+    """Fast local autocomplete over S&P 500 universe + cached symbols."""
+    query = q.strip().upper()
+    universe = load_sp500()
+    by_ticker: dict[str, dict] = {
+        str(item["ticker"]).upper(): {
+            "ticker": str(item["ticker"]).upper(),
+            "name": item.get("name") or "",
+            "sector": item.get("sector") or "",
+        }
+        for item in universe
+        if item.get("ticker")
+    }
+    try:
+        for sym in list_known_symbols():
+            s = sym.upper()
+            if s not in by_ticker:
+                by_ticker[s] = {"ticker": s, "name": "", "sector": ""}
+    except Exception:
+        pass
+
+    if not query:
+        items = list(by_ticker.values())[:limit]
+        return {"query": q, "results": items}
+
+    prefix_ticker: list[dict] = []
+    substr_ticker: list[dict] = []
+    substr_name: list[dict] = []
+    for item in by_ticker.values():
+        t = item["ticker"]
+        n = item["name"].upper()
+        if t.startswith(query):
+            prefix_ticker.append(item)
+        elif query in t:
+            substr_ticker.append(item)
+        elif query in n:
+            substr_name.append(item)
+
+    prefix_ticker.sort(key=lambda x: x["ticker"])
+    substr_ticker.sort(key=lambda x: x["ticker"])
+    substr_name.sort(key=lambda x: x["ticker"])
+    results = (prefix_ticker + substr_ticker + substr_name)[:limit]
+    return {"query": q, "results": results}
 
 
 @router.get("/symbols/{symbol}/history")

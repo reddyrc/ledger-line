@@ -1,17 +1,39 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { Layout } from "./components/Layout";
-import { EarningsPage } from "./pages/EarningsPage";
-import { HomePage } from "./pages/HomePage";
-import { MacroPage } from "./pages/MacroPage";
-import { McapDeltaPage } from "./pages/McapDeltaPage";
-import { OptionsPage } from "./pages/OptionsPage";
-import { ScreenerPage } from "./pages/ScreenerPage";
-import { StrategiesPage } from "./pages/StrategiesPage";
-import { StrategyDetailPage } from "./pages/StrategyDetailPage";
-import { SymbolPage } from "./pages/SymbolPage";
 import { ThemeProvider } from "./theme/ThemeProvider";
+
+const HomePage = lazy(() =>
+  import("./pages/HomePage").then((m) => ({ default: m.HomePage })),
+);
+const SymbolPage = lazy(() =>
+  import("./pages/SymbolPage").then((m) => ({ default: m.SymbolPage })),
+);
+const OptionsPage = lazy(() =>
+  import("./pages/OptionsPage").then((m) => ({ default: m.OptionsPage })),
+);
+const StrategyDetailPage = lazy(() =>
+  import("./pages/StrategyDetailPage").then((m) => ({
+    default: m.StrategyDetailPage,
+  })),
+);
+const StrategiesPage = lazy(() =>
+  import("./pages/StrategiesPage").then((m) => ({ default: m.StrategiesPage })),
+);
+const EarningsPage = lazy(() =>
+  import("./pages/EarningsPage").then((m) => ({ default: m.EarningsPage })),
+);
+const McapDeltaPage = lazy(() =>
+  import("./pages/McapDeltaPage").then((m) => ({ default: m.McapDeltaPage })),
+);
+const ScreenerPage = lazy(() =>
+  import("./pages/ScreenerPage").then((m) => ({ default: m.ScreenerPage })),
+);
+const MacroPage = lazy(() =>
+  import("./pages/MacroPage").then((m) => ({ default: m.MacroPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -23,28 +45,38 @@ const queryClient = new QueryClient({
   },
 });
 
+function RouteFallback() {
+  return (
+    <div className="panel muted" style={{ padding: "2rem", textAlign: "center" }}>
+      Loading…
+    </div>
+  );
+}
+
 export default function App() {
   return (
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
-          <Routes>
-            <Route element={<Layout />}>
-              <Route index element={<HomePage />} />
-              <Route path="s/:symbol" element={<SymbolPage />} />
-              <Route path="s/:symbol/options" element={<OptionsPage />} />
-              <Route
-                path="s/:symbol/strategies/:ideaId"
-                element={<StrategyDetailPage />}
-              />
-              <Route path="strategies" element={<StrategiesPage />} />
-              <Route path="earnings" element={<EarningsPage />} />
-              <Route path="mcap" element={<McapDeltaPage />} />
-              <Route path="screen" element={<ScreenerPage />} />
-              <Route path="macro" element={<MacroPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
-            </Route>
-          </Routes>
+          <Suspense fallback={<RouteFallback />}>
+            <Routes>
+              <Route element={<Layout />}>
+                <Route index element={<HomePage />} />
+                <Route path="s/:symbol" element={<SymbolPage />} />
+                <Route path="s/:symbol/options" element={<OptionsPage />} />
+                <Route
+                  path="s/:symbol/strategies/:ideaId"
+                  element={<StrategyDetailPage />}
+                />
+                <Route path="strategies" element={<StrategiesPage />} />
+                <Route path="earnings" element={<EarningsPage />} />
+                <Route path="mcap" element={<McapDeltaPage />} />
+                <Route path="screen" element={<ScreenerPage />} />
+                <Route path="macro" element={<MacroPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Route>
+            </Routes>
+          </Suspense>
         </BrowserRouter>
       </QueryClientProvider>
     </ThemeProvider>

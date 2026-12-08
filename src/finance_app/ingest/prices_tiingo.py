@@ -8,6 +8,7 @@ import httpx
 import pandas as pd
 
 from finance_app.config import get_settings
+from finance_app.ingest.http import _REAL_HTTPX_CLIENT, get_shared_client, get_with_retry
 
 TIINGO_DAILY = "https://api.tiingo.com/tiingo/daily"
 TIINGO_NEWS = "https://api.tiingo.com/tiingo/news"
@@ -62,11 +63,16 @@ def fetch_tiingo_ohlcv(
 
     url = f"{TIINGO_DAILY}/{symbol}/prices"
     try:
-        with httpx.Client(timeout=60.0, trust_env=False) as client:
-            resp = client.get(url, params=params, headers=_headers(key))
-            if resp.status_code != 200:
-                return EMPTY_OHLCV.copy()
-            rows = resp.json()
+        if httpx.Client is _REAL_HTTPX_CLIENT:
+            resp = get_with_retry(
+                get_shared_client(60.0), url, params=params, headers=_headers(key)
+            )
+        else:
+            with httpx.Client(timeout=60.0, trust_env=False) as client:
+                resp = get_with_retry(client, url, params=params, headers=_headers(key))
+        if resp.status_code != 200:
+            return EMPTY_OHLCV.copy()
+        rows = resp.json()
     except (httpx.HTTPError, ValueError):
         return EMPTY_OHLCV.copy()
 
@@ -123,14 +129,20 @@ def fetch_tiingo_meta(
 
     symbol = symbol.upper()
     try:
-        with httpx.Client(timeout=30.0, trust_env=False) as client:
-            resp = client.get(
+        if httpx.Client is _REAL_HTTPX_CLIENT:
+            resp = get_with_retry(
+                get_shared_client(30.0),
                 f"{TIINGO_DAILY}/{symbol}",
                 headers=_headers(key),
             )
-            if resp.status_code != 200:
-                return empty
-            data = resp.json()
+        else:
+            with httpx.Client(timeout=30.0, trust_env=False) as client:
+                resp = get_with_retry(
+                    client, f"{TIINGO_DAILY}/{symbol}", headers=_headers(key)
+                )
+        if resp.status_code != 200:
+            return empty
+        data = resp.json()
     except (httpx.HTTPError, ValueError):
         return empty
 
@@ -167,11 +179,18 @@ def fetch_tiingo_news(
         "sortBy": "publishedDate",
     }
     try:
-        with httpx.Client(timeout=30.0, trust_env=False) as client:
-            resp = client.get(TIINGO_NEWS, params=params, headers=_headers(key))
-            if resp.status_code != 200:
-                return []
-            rows = resp.json()
+        if httpx.Client is _REAL_HTTPX_CLIENT:
+            resp = get_with_retry(
+                get_shared_client(30.0), TIINGO_NEWS, params=params, headers=_headers(key)
+            )
+        else:
+            with httpx.Client(timeout=30.0, trust_env=False) as client:
+                resp = get_with_retry(
+                    client, TIINGO_NEWS, params=params, headers=_headers(key)
+                )
+        if resp.status_code != 200:
+            return []
+        rows = resp.json()
     except (httpx.HTTPError, ValueError):
         return []
 
