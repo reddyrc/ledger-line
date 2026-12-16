@@ -388,6 +388,10 @@ def build_reports(
                                                  (e["end"] - e["start"]).days + 3, start=e["start"], tol=3)
             if e and ni and e["val"] and ni["val"] / e["val"] > 0:
                 shares = ni["val"] / e["val"]
+        if eps is None and extra.get("ttm_net_income") is not None and shares:
+            # Some filers (e.g. Airbnb) tag EPS only per share class; 12-month net income
+            # over the quarter's diluted shares is a close stand-in.
+            eps = extra["ttm_net_income"] / shares
         if all(v is None for v in (eps, revenue, equity)):
             continue
         # The first earnings 8-K after the period closed (some 10-Ks follow weeks later),

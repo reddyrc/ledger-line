@@ -249,3 +249,15 @@ def test_compute_period_basis_end_to_end(monkeypatch):
     assert out["basis"] == "period"
     assert out["reports"][-1]["effective"] == "2025-06-30"
     assert "quarter-end" in out["method"]
+
+
+def test_eps_falls_back_to_net_income_over_shares():
+    facts = sample_facts()
+    facts["eps"] = {}  # e.g. EPS tagged only per share class
+    facts["net_income"] = keyed([
+        f("2024-01-01", "2024-06-30", 22.0, "2024-08-02", "A24Q2", 2024, "Q2"),
+        f("2024-01-01", "2024-12-31", 55.0, "2025-02-07", "A24K", 2024, "FY", "10-K"),
+        f("2025-01-01", "2025-06-30", 33.0, "2025-08-01", "A25Q2", 2025, "Q2"),
+    ])
+    reps = by_label(mh.build_reports(facts, [], RELEASES))
+    assert reps["Q2 FY2025"]["ttm_eps"] == pytest.approx((33 + 55 - 22) / 10.0)
