@@ -2,84 +2,31 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
 
-from finance_app.db import load_fundamentals, load_ohlcv
-from finance_app.ingest.edgar import ingest_fundamentals
-from finance_app.metrics.valuation_history import _build_asof_fundamentals, _round
+from finance_app.db import load_ohlcv
+from finance_app.metrics import multiples_history as mh
+from finance_app.metrics.valuation_history import _round
 
 MAX_SYMBOLS = 15
 RATIO_KEYS = ("pe", "pb", "ps")
 METRIC_KEYS = ("market_cap", *RATIO_KEYS)
 
 
-def build_valuation_frame(ohlcv: pd.DataFrame, fund: pd.DataFrame) -> pd.DataFrame:
-    """
-    Daily PE / PB / PS / market-cap series (same join as valuation history).
-
-    Returns columns: date, price, shares, market_cap, pe, pb, ps.
-    """
+def valuation_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
+    """Daily date, price, shares, market_cap, pe, pb, ps from multiples_history rows."""
     cols = ["date", "price", "shares", "market_cap", "pe", "pb", "ps"]
-    if ohlcv is None or ohlcv.empty:
+    if not rows:
         return pd.DataFrame(columns=cols)
-    asof = _build_asof_fundamentals(fund)
-    if asof.empty:
-        return pd.DataFrame(columns=cols)
+    df = pd.DataFrame(rows).rename(columns={"close": "price"})
+    df["date"] = pd.to_datetime(df["date"])
+    df["shares"] = df["market_cap"] / df["price"]
+    return df[cols].dropna(subset=["market_cap"])
 
-    prices = ohlcv.copy()
-    prices["date"] = pd.to_datetime(prices["date"])
-    prices = prices.sort_values("date")
-    price_col = (
-        "adj_close"
-        if "adj_close" in prices.columns and prices["adj_close"].notna().any()
-        else "close"
-    )
-    prices["price"] = prices[price_col].astype(float)
-
-    asof = asof.sort_values("end_date")
-    merged = pd.merge_asof(
-        prices[["date", "price"]],
-        asof,
-        left_on="date",
-        right_on="end_date",
-        direction="backward",
-    )
-    merged["shares"] = merged["shares"].where(
-        merged["shares"].notna() & (merged["shares"] > 0),
-        merged["shares_approx"],
-    )
-    merged["market_cap"] = merged["price"] * merged["shares"]
-    merged["pe"] = np.where(
-        merged["ttm_eps"].notna() & (merged["ttm_eps"] != 0),
-        merged["price"] / merged["ttm_eps"],
-        np.nan,
-    )
-    merged["pb"] = np.where(
-        merged["equity"].notna()
-        & (merged["equity"] != 0)
-        & merged["market_cap"].notna(),
-        merged["market_cap"] / merged["equity"],
-        np.nan,
-    )
-    merged["ps"] = np.where(
-        merged["ttm_revenue"].notna()
-        & (merged["ttm_revenue"] != 0)
-        & merged["market_cap"].notna(),
-        merged["market_cap"] / merged["ttm_revenue"],
-        np.nan,
-    )
-    return merged[cols].dropna(subset=["market_cap"])
-
-
-def build_mcap_frame(ohlcv: pd.DataFrame, fund: pd.DataFrame) -> pd.DataFrame:
-    """Backward-compatible alias: valuation frame trimmed to mcap columns."""
-    frame = build_valuation_frame(ohlcv, fund)
-    if frame.empty:
-        return pd.DataFrame(columns=["date", "price", "shares", "market_cap"])
-    return frame[["date", "price", "shares", "market_cap"]]
 
 
 def _empty_delta(error: str) -> dict[str, Any]:
@@ -223,41 +170,26 @@ def compute_symbol_mcap_delta(
     start: Optional[str] = None,
     end: Optional[str] = None,
     refresh: bool = False,
+    basis: str = "release",
 ) -> dict[str, Any]:
-    """Load local OHLCV + EDGAR fundamentals and compute valuation deltas."""
+    """Valuation deltas from cached prices + SEC figures (see multiples_history)."""
     symbol = symbol.upper().strip()
     base: dict[str, Any] = {"symbol": symbol}
 
-    existing = load_fundamentals(symbol)
-    if refresh or existing.empty:
-        try:
-            ingest_fundamentals(symbol)
-        except Exception as exc:
-            return {**base, "error": f"Fundamentals: {exc}"}
-        existing = load_fundamentals(symbol)
+    full = load_ohlcv(symbol)
+    if full.empty:
+        return {**base, "error": "No price data available"}
+    if refresh:
+        mh.forget(symbol)
+    win_start, win_end = mh.history_bounds(full, start, end)
+    mult = mh.multiples_from_prices(symbol, full, win_start, win_end, basis=basis)
+    if mult.get("error"):
+        return {**base, "error": mult["error"]}
 
-    if existing.empty:
-        return {**base, "error": "No fundamental data available"}
-
-    ohlcv = load_ohlcv(symbol, start=start, end=end)
-    if ohlcv.empty:
-        ohlcv = load_ohlcv(symbol)
-        if ohlcv.empty:
-            return {**base, "error": "No price data available"}
-        if start:
-            ohlcv = ohlcv[ohlcv["date"] >= pd.to_datetime(start)]
-        if end:
-            ohlcv = ohlcv[ohlcv["date"] <= pd.to_datetime(end)]
-
-    # Prefer full history so as-of fundamentals exist at window start
-    ohlcv_full = load_ohlcv(symbol)
-    if not ohlcv_full.empty:
-        frame = build_valuation_frame(ohlcv_full, existing)
-    else:
-        frame = build_valuation_frame(ohlcv, existing)
-
+    frame = valuation_frame(mult["rows"])
     if frame.empty:
-        return {**base, "error": "Could not build valuation series"}
+        reason = next(iter(mult.get("warnings") or []), "Could not build valuation series")
+        return {**base, "error": reason}
 
     result = delta_from_valuation_frame(frame, start=start, end=end)
     return {**base, **result}
@@ -269,6 +201,7 @@ def compute_mcap_delta_batch(
     start: Optional[str] = None,
     end: Optional[str] = None,
     refresh: bool = False,
+    basis: str = "release",
 ) -> dict[str, Any]:
     """Watchlist valuation deltas with mcap sums and ratio averages."""
     tickers: list[str] = []
@@ -282,11 +215,14 @@ def compute_mcap_delta_batch(
         if len(tickers) >= MAX_SYMBOLS:
             break
 
-    rows: list[dict[str, Any]] = []
-    for sym in tickers:
-        rows.append(
-            compute_symbol_mcap_delta(
-                sym, start=start, end=end, refresh=refresh
+    # A few at a time: each new ticker waits on SEC downloads (SEC allows ~10 requests/s).
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        rows: list[dict[str, Any]] = list(
+            pool.map(
+                lambda sym: compute_symbol_mcap_delta(
+                    sym, start=start, end=end, refresh=refresh, basis=basis
+                ),
+                tickers,
             )
         )
 
@@ -321,10 +257,9 @@ def compute_mcap_delta_batch(
         "end": end,
         "rows": rows,
         "totals": totals,
+        "basis": basis,
         "disclaimer": (
-            "Market cap = daily price × as-of SEC EDGAR shares (diluted when "
-            "reported, else NetIncome/EPS). PE / PB / PS use TTM EPS & revenue "
-            "and equity joined as-of the same bars. Δ = end − start over the "
-            "selected window."
+            mh.method_note(basis)
+            + " Δ = end − start over the selected window."
         ),
     }

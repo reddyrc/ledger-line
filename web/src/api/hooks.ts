@@ -47,6 +47,8 @@ import {
   readStoredPricePrimary,
   writeStoredPricePrimary,
 } from "../lib/pricePrimary";
+import { readStoredBasis, writeStoredBasis } from "../lib/valuationBasis";
+import type { MultiplesBasis } from "../types/api";
 
 /** Preset historic windows (plus custom via DateBounds). */
 export type RangePreset = "1Y" | "2Y" | "3Y" | "5Y" | "10Y" | "ALL";
@@ -354,6 +356,7 @@ export function useValuationHistory(
   bounds: DateBounds,
   earningsSource: EarningsPrimary = "finnhub",
   enabled = true,
+  basis: MultiplesBasis = "release",
 ) {
   return useQuery({
     queryKey: [
@@ -362,6 +365,7 @@ export function useValuationHistory(
       bounds.start ?? null,
       bounds.end ?? null,
       earningsSource,
+      basis,
     ],
     queryFn: ({ signal }) =>
       fetchValuationHistory(
@@ -370,11 +374,24 @@ export function useValuationHistory(
           start: bounds.start,
           end: bounds.end,
           earnings_source: earningsSource,
+          basis: basis === "period" ? "period" : undefined,
         },
         signal,
       ),
+    // Keep this ticker's chart up while another range or basis loads.
+    placeholderData: (prev) => (prev?.symbol === symbol.toUpperCase() ? prev : undefined),
     enabled: Boolean(symbol) && enabled,
   });
+}
+
+/** Release date vs quarter end for valuation charts, remembered across pages. */
+export function useValuationBasis(): [MultiplesBasis, (next: MultiplesBasis) => void] {
+  const [basis, setBasisState] = useState<MultiplesBasis>(() => readStoredBasis());
+  function setBasis(next: MultiplesBasis) {
+    writeStoredBasis(next);
+    setBasisState(next);
+  }
+  return [basis, setBasis];
 }
 
 export function useShortInterest(
@@ -580,6 +597,7 @@ export function useMcapDelta(
     start?: string;
     end?: string;
     refresh?: boolean;
+    basis?: MultiplesBasis;
   },
   enabled = true,
 ) {
@@ -590,8 +608,10 @@ export function useMcapDelta(
       opts.start ?? null,
       opts.end ?? null,
       opts.refresh ?? false,
+      opts.basis ?? "release",
     ],
     queryFn: ({ signal }) => fetchMcapDelta(opts, signal),
+    placeholderData: keepPreviousData,
     enabled: enabled && opts.symbols.length > 0,
   });
 }

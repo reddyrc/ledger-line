@@ -307,6 +307,12 @@ def get_valuation_history(
     earnings_source: Optional[str] = Query(
         None, description="Override EARNINGS_PRIMARY: fmp | yfinance"
     ),
+    basis: str = Query(
+        "release",
+        pattern="^(release|period)$",
+        description="When a quarter counts: release = after its earnings release "
+        "(no look-ahead); period = from its quarter-end date",
+    ),
 ) -> dict:
     result = valuation_history_payload(
         symbol,
@@ -314,6 +320,7 @@ def get_valuation_history(
         end=end,
         force_refresh=refresh,
         earnings_primary=_parse_earnings_source(earnings_source),
+        basis=basis,
     )
     if result.get("error") and not result.get("series"):
         raise HTTPException(status_code=404, detail=result["error"])
@@ -572,6 +579,12 @@ def get_mcap_delta(
     price_source: Optional[str] = Query(
         None, description="Override PRICE_PRIMARY: tiingo | yfinance"
     ),
+    basis: str = Query(
+        "release",
+        pattern="^(release|period)$",
+        description="When a quarter counts: release = after its earnings release "
+        "(no look-ahead); period = from its quarter-end date",
+    ),
 ) -> dict:
     tickers = [s.strip() for s in symbols.split(",") if s.strip()]
     if not tickers:
@@ -582,6 +595,7 @@ def get_mcap_delta(
         end=end,
         force_refresh=refresh,
         price_primary=_parse_price_source(price_source),
+        basis=basis,
     )
 
 

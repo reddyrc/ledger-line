@@ -13,7 +13,9 @@ import {
 } from "recharts";
 
 import { ApiError, fetchMultiples } from "../api/client";
+import { BasisToggle } from "../components/BasisToggle";
 import { fmtCompact, fmtPrice, normalizeTicker } from "../lib/format";
+import { BASIS_OPTIONS } from "../lib/valuationBasis";
 import type {
   MultipleKey,
   MultiplesBasis,
@@ -32,19 +34,6 @@ const METRICS: Array<{ key: MultipleKey; label: string; what: string }> = [
     key: "pfcf",
     label: "P/FCF",
     what: "market cap ÷ trailing-12-month operating cash flow minus capex",
-  },
-];
-
-const BASES: Array<{ key: MultiplesBasis; label: string; what: string }> = [
-  {
-    key: "release",
-    label: "Release date",
-    what: "Each quarter counts from the trading day after its earnings release, so every day shows what investors could actually see.",
-  },
-  {
-    key: "period",
-    label: "Quarter end",
-    what: "Each quarter counts from the last day of the quarter it covers, a hindsight view that uses figures weeks before they were published.",
   },
 ];
 
@@ -738,26 +727,10 @@ export function ValuationExplorerPage() {
           </button>
         </form>
         <div className="vx-control-row">
-          <span className="muted small">Count results from</span>
-          <div
-            className="segmented"
-            role="group"
-            aria-label="Count results from"
-          >
-            {BASES.map((b) => (
-              <button
-                key={b.key}
-                type="button"
-                className={basis === b.key ? "active" : ""}
-                title={b.what}
-                onClick={() =>
-                  update({ b: b.key === "release" ? null : b.key })
-                }
-              >
-                {b.label}
-              </button>
-            ))}
-          </div>
+          <BasisToggle
+            value={basis}
+            onChange={(b) => update({ b: b === "release" ? null : b })}
+          />
         </div>
         <div className="vx-control-row">
           <div className="segmented" role="group" aria-label="Ratio">
@@ -813,7 +786,8 @@ export function ValuationExplorerPage() {
         </div>
         <p className="muted small vx-what">
           {metricInfo.label} = {metricInfo.what}. {fmtDate(range.start)} –{" "}
-          {fmtDate(range.end)}. {BASES.find((b) => b.key === basis)?.what}
+          {fmtDate(range.end)}.{" "}
+          {BASIS_OPTIONS.find((b) => b.key === basis)?.what}
         </p>
       </div>
 

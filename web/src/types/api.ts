@@ -270,6 +270,9 @@ export type ValuationHistoryResponse = {
   series: ValuationPoint[];
   earnings: EarningsPoint[];
   benchmarks?: string[];
+  /** When a quarter's figures start counting: "release" (default) or "period". */
+  basis?: MultiplesBasis;
+  warnings?: string[];
   disclaimer?: string;
   error?: string;
 };
@@ -822,6 +825,7 @@ export type McapDeltaResponse = {
   end: string | null;
   rows: McapDeltaRow[];
   totals: McapDeltaTotals;
+  basis?: MultiplesBasis;
   disclaimer: string;
 };
 

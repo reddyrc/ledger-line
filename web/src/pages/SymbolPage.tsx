@@ -30,6 +30,7 @@ import {
   useShortInterest,
   useSymbolContext,
   useTechnicals,
+  useValuationBasis,
   useValuationHistory,
 } from "../api/hooks";
 import type { EarningsPrimary, PricePrimary } from "../api/client";
@@ -181,11 +182,13 @@ export function SymbolPage() {
   );
   const fundamentals = useFundamentals(symbol, fundamentalsVisible);
   const filings = useFilings(symbol, filingsVisible);
+  const [valuationBasis, setValuationBasis] = useValuationBasis();
   const valuation = useValuationHistory(
     symbol,
     valuationRange.bounds,
     earningsPrimary,
     valuationVisible,
+    valuationBasis,
   );
   const shortInterest = useShortInterest(
     symbol,
@@ -480,6 +483,8 @@ export function SymbolPage() {
         <ValuationHistoryPanel
           data={valuation.data}
           loading={valuation.isLoading || !valuationVisible}
+          basis={valuationBasis}
+          onBasisChange={setValuationBasis}
           rangeControls={
             <SectionRangeControls
               label="Valuation"

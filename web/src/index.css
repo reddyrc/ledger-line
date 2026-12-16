@@ -2321,3 +2321,4 @@ input {
   flex: 1 1 14rem; min-width: 0; font: inherit; padding: 0.55rem 0.75rem;
   border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elevated); color: var(--text);
 }
+.basis-toggle { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }

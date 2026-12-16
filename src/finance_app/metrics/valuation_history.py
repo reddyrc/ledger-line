@@ -14,6 +14,7 @@ from finance_app.db import (
     upsert_earnings_events,
 )
 from finance_app.ingest.edgar import ingest_fundamentals
+from finance_app.metrics.multiples_history import history_bounds, method_note, multiples_from_prices
 from finance_app.ingest.earnings import (
     earnings_frame_to_rows,
     fetch_earnings_events_with_fallback,
@@ -33,10 +34,15 @@ def compute_valuation_history(
     refresh: bool = False,
     refresh_earnings: bool = False,
     earnings_primary: Optional[str] = None,
+    basis: str = "release",
 ) -> dict[str, Any]:
     """
-    Build daily PE / PB / PS / market-cap series by joining prices to
-    as-of EDGAR fundamentals (TTM EPS & revenue when quarterly data exists).
+    Daily PE / PB / PS / market-cap series plus the EPS/post-earnings list.
+
+    Multiples come from `multiples_history` (TTM via year-to-date math, first-reported
+    figures, split-adjusted). `basis` says when a quarter's figures start counting:
+    "release" (trading day after the earnings release; no look-ahead) or "period"
+    (its quarter-end date).
     """
     ticker = ticker.upper()
     existing = load_fundamentals(ticker)
@@ -44,43 +50,20 @@ def compute_valuation_history(
     if refresh_earnings or data_refreshed:
         try:
             ingest_fundamentals(ticker)
-        except Exception as exc:
-            return {
-                "symbol": ticker,
-                "error": str(exc),
-                "summary": {},
-                "series": [],
-                "earnings": [],
-            }
+        except Exception:
+            pass  # the EPS list below just uses what is cached
 
-    ohlcv = load_ohlcv(ticker, start=start, end=end)
-    if ohlcv.empty:
-        # Try full history then filter — caller may not have ingested prices yet
-        ohlcv = load_ohlcv(ticker)
-        if ohlcv.empty:
-            return {
-                "symbol": ticker,
-                "error": "No price data available",
-                "summary": {},
-                "series": [],
-                "earnings": [],
-            }
-        if start:
-            ohlcv = ohlcv[ohlcv["date"] >= pd.to_datetime(start)]
-        if end:
-            ohlcv = ohlcv[ohlcv["date"] <= pd.to_datetime(end)]
-
-    fund = load_fundamentals(
-        ticker, concepts=["EPS", "Equity", "Revenue", "Shares", "NetIncome"]
-    )
-    if fund.empty:
+    full = load_ohlcv(ticker)
+    if full.empty:
         return {
             "symbol": ticker,
-            "error": "No fundamental data available",
+            "error": "No price data available",
             "summary": {},
             "series": [],
             "earnings": [],
         }
+
+    fund = load_fundamentals(ticker, concepts=["EPS"])
 
     report_events = load_earnings_events(ticker)
     if data_refreshed or refresh_earnings:
@@ -96,23 +79,18 @@ def compute_valuation_history(
             # Earnings returns remain unavailable rather than using a false date.
             pass
 
-    asof = _build_asof_fundamentals(fund)
+    win_start, win_end = history_bounds(full, start, end)
+    mult = multiples_from_prices(ticker, full, win_start, win_end, basis=basis)
+    if mult.get("error"):
+        return {
+            "symbol": ticker,
+            "error": mult["error"],
+            "summary": {},
+            "series": [],
+            "earnings": [],
+        }
 
-    prices = ohlcv.copy()
-    prices["date"] = pd.to_datetime(prices["date"])
-    prices = prices.sort_values("date")
-    price_col = (
-        "adj_close"
-        if "adj_close" in prices.columns and prices["adj_close"].notna().any()
-        else "close"
-    )
-    prices["price"] = prices[price_col].astype(float)
-
-    # Use full price history for post-earnings returns (needs days after range end).
-    ohlcv_full = load_ohlcv(ticker)
-    if ohlcv_full.empty:
-        ohlcv_full = ohlcv
-    prices_full = ohlcv_full.copy()
+    prices_full = full.copy()
     prices_full["date"] = pd.to_datetime(prices_full["date"])
     prices_full = prices_full.sort_values("date")
     full_col = (
@@ -123,92 +101,71 @@ def compute_valuation_history(
     prices_full["price"] = prices_full[full_col].astype(float)
 
     benchmark_prices = _benchmark_price_frames(ticker)
-
-    earnings = _earnings_series(
-        fund,
-        prices=prices_full[["date", "price"]],
-        report_events=report_events,
-        start=start,
-        end=end,
-        benchmark_prices=benchmark_prices,
+    earnings = (
+        _earnings_series(
+            fund,
+            prices=prices_full[["date", "price"]],
+            report_events=report_events,
+            start=start,
+            end=end,
+            benchmark_prices=benchmark_prices,
+        )
+        if not fund.empty
+        else []
     )
+    earnings = _with_q4_eps(earnings, mult.get("reports") or [])
 
-    if asof.empty:
+    merged = pd.DataFrame(mult["rows"])
+    if merged.empty or merged[["pe", "pb", "ps", "market_cap"]].isna().all().all():
+        warning = next(iter(mult.get("warnings") or []), "No fundamental data available")
         return {
             "symbol": ticker,
-            "error": "Could not build fundamental as-of series",
+            "error": warning,
             "summary": {},
             "series": [],
             "earnings": earnings,
         }
+    merged["date"] = pd.to_datetime(merged["date"])
+    merged = merged.rename(columns={"close": "price"})
 
-    asof = asof.sort_values("end_date")
-    merged = pd.merge_asof(
-        prices[["date", "price"]],
-        asof,
-        left_on="date",
-        right_on="end_date",
-        direction="backward",
-    )
+    series_rows: list[dict[str, Any]] = [
+        {
+            "date": r["date"].strftime("%Y-%m-%d"),
+            "price": _round(r["price"]),
+            "pe": _round(r["pe"]),
+            "pb": _round(r["pb"]),
+            "ps": _round(r["ps"]),
+            "market_cap": _round(r["market_cap"]),
+        }
+        for _, r in merged.iterrows()
+    ]
 
-    merged["shares"] = merged["shares"].where(
-        merged["shares"].notna() & (merged["shares"] > 0),
-        merged["shares_approx"],
-    )
-    merged["market_cap"] = merged["price"] * merged["shares"]
-    merged["pe"] = np.where(
-        merged["ttm_eps"].notna() & (merged["ttm_eps"] != 0),
-        merged["price"] / merged["ttm_eps"],
-        np.nan,
-    )
-    # Cap absurd PE from tiny EPS near zero for chart stability (keep raw otherwise)
-    merged["pb"] = np.where(
-        merged["equity"].notna()
-        & (merged["equity"] != 0)
-        & merged["market_cap"].notna(),
-        merged["market_cap"] / merged["equity"],
-        np.nan,
-    )
-    merged["ps"] = np.where(
-        merged["ttm_revenue"].notna()
-        & (merged["ttm_revenue"] != 0)
-        & merged["market_cap"].notna(),
-        merged["market_cap"] / merged["ttm_revenue"],
-        np.nan,
-    )
-
-    if start:
-        merged = merged[merged["date"] >= pd.to_datetime(start)]
-    if end:
-        merged = merged[merged["date"] <= pd.to_datetime(end)]
-
-    series_rows: list[dict[str, Any]] = []
-    for _, r in merged.iterrows():
-        series_rows.append(
-            {
-                "date": r["date"].strftime("%Y-%m-%d"),
-                "price": _round(r["price"]),
-                "pe": _round(r["pe"]),
-                "pb": _round(r["pb"]),
-                "ps": _round(r["ps"]),
-                "market_cap": _round(r["market_cap"]),
-            }
-        )
-
-    summary = _summary_stats(merged)
     return {
         "symbol": ticker,
-        "summary": summary,
+        "basis": basis,
+        "summary": _summary_stats(merged),
         "series": series_rows,
         "earnings": earnings,
         "benchmarks": list(benchmark_prices.keys()),
-        "disclaimer": (
-            "Valuation uses daily prices joined as-of to SEC EDGAR facts. "
-            "TTM EPS/revenue sum the last four quarterly reports when available; "
-            "otherwise annual 10-K figures. Market cap uses diluted shares when "
-            "reported, else NetIncome/EPS."
-        ),
+        "warnings": mult.get("warnings", []),
+        "disclaimer": method_note(basis)
+        + " Market cap uses diluted weighted-average shares (net income ÷ EPS when "
+        "only per-class counts are filed).",
     }
+
+
+def _with_q4_eps(
+    earnings: list[dict[str, Any]], reports: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """10-Ks give EPS for the full year only; show the fourth quarter alone (FY − 9 months)."""
+    q4 = {r["period_end"]: r["quarter_eps"] for r in reports if r.get("quarter_eps") is not None}
+    out = []
+    for e in earnings:
+        annual = e.get("fp") == "FY" or str(e.get("form") or "").startswith("10-K")
+        if annual and e.get("date") in q4:
+            e = {**e, "eps": _round(q4[e["date"]]), "fp": "Q4"}
+        out.append(e)
+    return out
 
 
 def _concept_frame(fund: pd.DataFrame, concept: str) -> pd.DataFrame:
@@ -233,116 +190,6 @@ def _concept_frame(fund: pd.DataFrame, concept: str) -> pd.DataFrame:
         if c not in g.columns:
             g[c] = None
     return g[cols].reset_index(drop=True)
-
-
-def _is_quarterly(row: pd.Series) -> bool:
-    form = str(row.get("form") or "")
-    fp = str(row.get("fp") or "")
-    if form.startswith("10-Q"):
-        return True
-    if fp in {"Q1", "Q2", "Q3", "Q4"}:
-        return True
-    return False
-
-
-def _is_annual(row: pd.Series) -> bool:
-    form = str(row.get("form") or "")
-    fp = str(row.get("fp") or "")
-    if form.startswith("10-K"):
-        return True
-    if fp in {"FY", "Q4"} and form.startswith("10-K"):
-        return True
-    if fp == "FY":
-        return True
-    return False
-
-
-def _ttm_from_flow(flow: pd.DataFrame) -> pd.DataFrame:
-    """
-    For each period end, TTM = sum of last 4 quarterly values if available,
-    else the latest annual value as of that date.
-    """
-    if flow.empty:
-        return pd.DataFrame(columns=["end_date", "ttm"])
-
-    flow = flow.sort_values("end_date").reset_index(drop=True)
-    quarterly = flow[flow.apply(_is_quarterly, axis=1)].copy()
-    annual = flow[flow.apply(_is_annual, axis=1)].copy()
-    if quarterly.empty and annual.empty:
-        annual = flow.copy()
-
-    rows = []
-    for end in flow["end_date"].unique():
-        end = pd.Timestamp(end)
-        ttm = None
-        q = quarterly[quarterly["end_date"] <= end].tail(4)
-        if len(q) >= 4:
-            ttm = float(q["value"].sum())
-        else:
-            a = annual[annual["end_date"] <= end]
-            if not a.empty:
-                ttm = float(a.iloc[-1]["value"])
-        rows.append({"end_date": end, "ttm": ttm})
-
-    return pd.DataFrame(rows).drop_duplicates(subset=["end_date"], keep="last")
-
-
-def _point_in_time(frame: pd.DataFrame, col_name: str) -> pd.DataFrame:
-    if frame.empty:
-        return pd.DataFrame(columns=["end_date", col_name])
-    f = frame.sort_values("end_date")[["end_date", "value"]].copy()
-    f = f.rename(columns={"value": col_name})
-    return f.drop_duplicates(subset=["end_date"], keep="last")
-
-
-def _build_asof_fundamentals(fund: pd.DataFrame) -> pd.DataFrame:
-    eps = _concept_frame(fund, "EPS")
-    revenue = _concept_frame(fund, "Revenue")
-    equity = _concept_frame(fund, "Equity")
-    shares = _concept_frame(fund, "Shares")
-    net_income = _concept_frame(fund, "NetIncome")
-
-    ttm_eps = _ttm_from_flow(eps).rename(columns={"ttm": "ttm_eps"})
-    ttm_rev = _ttm_from_flow(revenue).rename(columns={"ttm": "ttm_revenue"})
-    eq = _point_in_time(equity, "equity")
-    sh = _point_in_time(shares, "shares")
-
-    # Shares approx from NI/EPS at matching period ends
-    shares_approx = pd.DataFrame(columns=["end_date", "shares_approx"])
-    if not net_income.empty and not eps.empty:
-        ni = net_income.rename(columns={"value": "ni"})[["end_date", "ni"]]
-        ep = eps.rename(columns={"value": "eps"})[["end_date", "eps"]]
-        joined = pd.merge(ni, ep, on="end_date", how="inner")
-        joined = joined[joined["eps"] != 0]
-        joined["shares_approx"] = joined["ni"] / joined["eps"]
-        shares_approx = joined[["end_date", "shares_approx"]]
-
-    dates = sorted(
-        set(ttm_eps["end_date"].tolist())
-        | set(ttm_rev["end_date"].tolist())
-        | set(eq["end_date"].tolist())
-        | set(sh["end_date"].tolist())
-        | set(shares_approx["end_date"].tolist())
-    )
-    if not dates:
-        return pd.DataFrame()
-
-    base = pd.DataFrame({"end_date": pd.to_datetime(dates)}).sort_values("end_date")
-    for frame in (ttm_eps, ttm_rev, eq, sh, shares_approx):
-        if frame.empty:
-            continue
-        base = pd.merge_asof(
-            base,
-            frame.sort_values("end_date"),
-            on="end_date",
-            direction="backward",
-        )
-
-    for col in ("ttm_eps", "ttm_revenue", "equity", "shares", "shares_approx"):
-        if col not in base.columns:
-            base[col] = np.nan
-
-    return base
 
 
 def _forward_returns(

@@ -128,7 +128,7 @@ def test_missing_ratio_fields_are_null():
 def test_cumulative_totals_sum_signed_deltas(monkeypatch):
     """Batch totals = sum of per-ticker signed Δ (gain + loss) + ratio avgs."""
 
-    def fake_symbol(symbol, *, start=None, end=None, refresh=False):
+    def fake_symbol(symbol, *, start=None, end=None, refresh=False, basis="release"):
         if symbol == "LOSER":
             return {
                 "symbol": "LOSER",

@@ -195,6 +195,7 @@ export function fetchValuationHistory(
     end?: string;
     refresh?: boolean;
     earnings_source?: EarningsPrimary;
+    basis?: "release" | "period";
   } = {},
   signal?: AbortSignal,
 ) {
@@ -442,6 +443,7 @@ export function fetchMcapDelta(
     end?: string;
     refresh?: boolean;
     price_source?: PricePrimary;
+    basis?: "release" | "period";
   },
   signal?: AbortSignal,
 ) {
@@ -452,6 +454,7 @@ export function fetchMcapDelta(
       end: opts.end,
       refresh: opts.refresh ? true : undefined,
       price_source: opts.price_source,
+      basis: opts.basis === "period" ? "period" : undefined,
     })}`,
     signal,
   );

@@ -139,6 +139,18 @@ def extract_facts(companyfacts: dict) -> dict[str, dict[tuple[Optional[str], str
     return out
 
 
+def forget(symbol: str) -> None:
+    """Drop cached SEC data and splits for one ticker so the next load re-downloads."""
+    try:
+        cik = cik_for(symbol)
+    except Exception:
+        cik = None
+    with _cache_lock:
+        for key in list(_cache):
+            if (cik and cik in key) or key == f"splits:{symbol.upper()}":
+                del _cache[key]
+
+
 def fetch_facts(cik: str) -> dict[str, dict[tuple[Optional[str], str], dict]]:
     return _cached(
         f"facts:{cik}", _SEC_TTL, lambda: extract_facts(_sec_json(COMPANY_FACTS_URL.format(cik=cik.zfill(10))) or {})
@@ -492,6 +504,29 @@ def _load_sec(symbol: str, start: dt.date) -> tuple[Optional[str], dict, list[dt
         return cik, facts_job.result(), releases_job.result()
 
 
+def _timing_note(basis: str) -> str:
+    if basis == "period":
+        return (
+            "A quarter counts from its quarter-end date (hindsight view: figures are used "
+            "before they were published). "
+        )
+    return (
+        "A quarter counts from the first trading day after its earnings release "
+        "(8-K Item 2.02, else the earnings calendar, else the filing date); before-open "
+        "releases count the same day. "
+    )
+
+
+def method_note(basis: str) -> str:
+    return (
+        "Multiples use the split-adjusted daily close and SEC 10-Q/10-K figures as first "
+        "reported. " + _timing_note(basis) + "P/E uses trailing-12-month diluted EPS. P/S, "
+        "P/B and P/FCF use market cap = price × the quarter's diluted weighted-average shares, "
+        "against trailing-12-month revenue, book equity at quarter end, and trailing-12-month "
+        "operating cash flow minus capex."
+    )
+
+
 def compute_multiples_history(
     symbol: str,
     start: str,
@@ -499,19 +534,54 @@ def compute_multiples_history(
     *,
     basis: str = "release",
     force_refresh: bool = False,
+    price_primary: Optional[str] = None,
 ) -> dict[str, Any]:
+    """Fetch (or refresh) prices and SEC data, then build the daily multiples."""
+    if basis not in BASES:
+        raise ValueError(f"basis must be one of {', '.join(BASES)}")
+    symbol = symbol.upper().strip()
+    primary = price_primary or get_settings().price_primary_normalized
+
+    # Prices and SEC filings don't depend on each other: fetch them side by side.
+    # (Split history is only needed when closes come already split-adjusted, i.e. not Tiingo.)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        prices_job = pool.submit(
+            get_or_fetch_ohlcv, symbol, start=start, force_refresh=force_refresh, price_primary=price_primary
+        )
+        sec_job = pool.submit(_load_sec, symbol, _d(start))
+        splits_job = pool.submit(yahoo_splits, symbol) if primary not in RAW_CLOSE_SOURCES else None
+        prices_job.result()
+        sec_result = sec_job.exception() or sec_job.result()
+    return multiples_from_prices(
+        symbol,
+        load_ohlcv(symbol),
+        start,
+        end,
+        basis=basis,
+        sec_result=sec_result,
+        yahoo_split_fn=splits_job.result if splits_job else None,
+    )
+
+
+def multiples_from_prices(
+    symbol: str,
+    full: pd.DataFrame,
+    start: str,
+    end: str,
+    *,
+    basis: str = "release",
+    sec_result: Any = None,
+    yahoo_split_fn: Optional[Callable[[], list[tuple[dt.date, float]]]] = None,
+) -> dict[str, Any]:
+    """Daily multiples from an already-loaded OHLCV frame (no price fetching).
+
+    `sec_result` is what `_load_sec` returned (or the exception it raised); when None the
+    SEC data is loaded here.
+    """
     if basis not in BASES:
         raise ValueError(f"basis must be one of {', '.join(BASES)}")
     symbol = symbol.upper().strip()
     start_d, end_d = _d(start), _d(end)
-    timing = (
-        "A quarter counts from the first trading day after its earnings release "
-        "(8-K Item 2.02, else the earnings calendar, else the filing date); before-open "
-        "releases count the same day. "
-        if basis == "release"
-        else "A quarter counts from its quarter-end date (hindsight view: figures are used "
-        "before they were published). "
-    )
     out: dict[str, Any] = {
         "symbol": symbol,
         "basis": basis,
@@ -523,28 +593,9 @@ def compute_multiples_history(
         "splits": [],
         "price_source": None,
         "warnings": [],
-        "method": (
-            "Multiples use the split-adjusted daily close and SEC 10-Q/10-K figures as first "
-            "reported. " + timing + "P/E uses trailing-12-month diluted EPS. P/S, P/B and P/FCF use market cap = price × "
-            "the quarter's diluted weighted-average shares, against trailing-12-month revenue, "
-            "book equity at quarter end, and trailing-12-month operating cash flow minus capex."
-        ),
+        "method": method_note(basis),
     }
-
-    # Prices and SEC filings don't depend on each other: fetch them side by side.
-    # (Split history is only needed when closes come already split-adjusted, i.e. not Tiingo.)
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        prices_job = pool.submit(get_or_fetch_ohlcv, symbol, start=start, force_refresh=force_refresh)
-        sec_job = pool.submit(_load_sec, symbol, start_d)
-        splits_job = (
-            pool.submit(yahoo_splits, symbol)
-            if get_settings().price_primary_normalized not in RAW_CLOSE_SOURCES
-            else None
-        )
-        prices_job.result()
-        sec_result = sec_job.exception() or sec_job.result()
-    full = load_ohlcv(symbol)
-    if full.empty:
+    if full is None or full.empty:
         out["error"] = f"No price data for {symbol}"
         return out
     full = full.sort_values("date").reset_index(drop=True)
@@ -559,7 +610,7 @@ def compute_multiples_history(
         splits = detect_splits(full[raw_mask])
     else:
         try:
-            splits = splits_job.result() if splits_job else yahoo_splits(symbol)
+            splits = yahoo_split_fn() if yahoo_split_fn else yahoo_splits(symbol)
         except Exception:
             out["warnings"].append("Couldn't check for stock splits; values before a split may be off.")
     out["splits"] = [{"date": d.isoformat(), "ratio": r} for d, r in splits]
@@ -573,6 +624,12 @@ def compute_multiples_history(
     if window.empty:
         out["error"] = f"No prices for {symbol} between {start} and {end}"
         return out
+
+    if sec_result is None:
+        try:
+            sec_result = _load_sec(symbol, start_d)
+        except Exception as exc:
+            sec_result = exc
 
     calendar_days, before_open = _calendar(symbol)
     reports: list[dict[str, Any]] = []
@@ -624,3 +681,9 @@ def compute_multiples_history(
         for r in shown
     ]
     return out
+
+
+def history_bounds(full: pd.DataFrame, start: Optional[str], end: Optional[str]) -> tuple[str, str]:
+    """Fill open-ended start/end from the cached price history."""
+    first = pd.to_datetime(full["date"]).min().date().isoformat() if not full.empty else "1990-01-01"
+    return (start or first)[:10], (end or dt.date.today().isoformat())[:10]

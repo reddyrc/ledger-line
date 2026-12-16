@@ -7,7 +7,9 @@ import {
   type DateBounds,
   type RangePreset,
   useMcapDelta,
+  useValuationBasis,
 } from "../api/hooks";
+import { BasisToggle } from "../components/BasisToggle";
 import { DateRangeControls } from "../components/DateRangeControls";
 import {
   fmtCompact,
@@ -122,12 +124,14 @@ export function McapDeltaPage() {
     [mode, preset, custom],
   );
 
+  const [basis, setBasis] = useValuationBasis();
   const query = useMcapDelta(
     {
       symbols: watchlist,
       start: bounds.start,
       end: bounds.end,
       refresh: wantRefresh,
+      basis,
     },
     watchlist.length > 0,
   );
@@ -166,8 +170,9 @@ export function McapDeltaPage() {
           <h1 className="page-title">Market metrics Δ</h1>
           <p className="muted small">
             Signed end − start change in market cap, PE, PB, and PS for each
-            ticker (price × as-of EDGAR fundamentals). Cumulative total sums
-            market-cap deltas; ratio averages are shown in the summary.
+            ticker (price × SEC EDGAR fundamentals, counted from their release
+            date or quarter end). Cumulative total sums market-cap deltas; ratio
+            averages are shown in the summary.
           </p>
         </div>
         <div className="controls">
@@ -179,6 +184,7 @@ export function McapDeltaPage() {
             onCustomChange={setCustom}
             onModeCustom={() => setMode("custom")}
           />
+          <BasisToggle value={basis} onChange={setBasis} />
         </div>
       </div>
 

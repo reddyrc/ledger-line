@@ -11,43 +11,33 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+import finance_app.metrics.multiples_history as mh  # noqa: E402
 from finance_app.metrics.valuation_history import (  # noqa: E402
     _forward_returns,
     _summary_stats,
-    _ttm_from_flow,
+    _with_q4_eps,
     compute_valuation_history,
 )
 
 
-def test_ttm_sums_last_four_quarters():
-    flow = pd.DataFrame(
-        {
-            "end_date": pd.to_datetime(
-                ["2023-03-31", "2023-06-30", "2023-09-30", "2023-12-31", "2024-03-31"]
-            ),
-            "value": [1.0, 1.1, 1.2, 1.3, 1.4],
-            "form": ["10-Q", "10-Q", "10-Q", "10-Q", "10-Q"],
-            "fy": [2023, 2023, 2023, 2023, 2024],
-            "fp": ["Q1", "Q2", "Q3", "Q4", "Q1"],
-        }
-    )
-    ttm = _ttm_from_flow(flow)
-    last = ttm.iloc[-1]["ttm"]
-    assert abs(last - (1.1 + 1.2 + 1.3 + 1.4)) < 1e-9
+def _patch_sec(monkeypatch, filed="2023-01-02"):
+    """SEC figures for TEST: FY2022 EPS 5, revenue 100B, equity 50B, 1B diluted shares."""
 
+    def fact(start, val):
+        return {"start": start, "end": "2022-12-31", "val": val, "filed": filed,
+                "accn": "K22", "fy": 2022, "fp": "FY", "form": "10-K"}
 
-def test_ttm_falls_back_to_annual():
-    flow = pd.DataFrame(
-        {
-            "end_date": pd.to_datetime(["2022-12-31", "2023-12-31"]),
-            "value": [4.0, 5.0],
-            "form": ["10-K", "10-K"],
-            "fy": [2022, 2023],
-            "fp": ["FY", "FY"],
-        }
-    )
-    ttm = _ttm_from_flow(flow)
-    assert ttm.iloc[-1]["ttm"] == 5.0
+    facts = {
+        "eps": {("2022-01-01", "2022-12-31"): fact("2022-01-01", 5.0)},
+        "revenue": {("2022-01-01", "2022-12-31"): fact("2022-01-01", 100_000_000_000.0)},
+        "equity": {(None, "2022-12-31"): fact(None, 50_000_000_000.0)},
+        "shares": {("2022-01-01", "2022-12-31"): fact("2022-01-01", 1_000_000_000.0)},
+    }
+    monkeypatch.setattr(mh, "cik_for", lambda s: "0000000001")
+    monkeypatch.setattr(mh, "fetch_facts", lambda cik: facts)
+    monkeypatch.setattr(mh, "fetch_release_dates", lambda cik, since: [])
+    monkeypatch.setattr(mh, "yahoo_splits", lambda s: [])
+
 
 
 def test_summary_stats_avg_median():
@@ -105,7 +95,7 @@ def test_compute_valuation_history_synthetic(tmp_path, monkeypatch):
     ]
     db.upsert_fundamentals(rows)
 
-    # Avoid network refresh
+    _patch_sec(monkeypatch)
     result = compute_valuation_history("TEST", refresh=False)
     assert not result.get("error"), result.get("error")
     assert len(result["series"]) == 100
@@ -259,6 +249,7 @@ def test_earnings_uses_actual_report_date(tmp_path, monkeypatch):
         [("2023-02-01T08:00:00", 5.0, 4.8, 4.1667)],
     )
 
+    _patch_sec(monkeypatch)
     result = compute_valuation_history("TEST", refresh=False)
     assert not result.get("error"), result.get("error")
     e0 = result["earnings"][0]
@@ -277,3 +268,45 @@ def test_earnings_uses_actual_report_date(tmp_path, monkeypatch):
     assert abs(idx["SPY"]["ret_1m"] - 0.01) < 1e-6
     assert abs(idx["DIA"]["ret_1d"] - 0.02) < 1e-6
     assert abs(idx["QQQ"]["ret_1d"] - (-0.01)) < 1e-6
+
+
+def test_quarter_end_basis_counts_figures_before_release(tmp_path, monkeypatch):
+    import finance_app.config as cfg
+    import finance_app.db as db
+    from finance_app.config import Settings
+
+    db_path = tmp_path / "val_basis.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    cfg.get_settings.cache_clear()
+    monkeypatch.setattr(cfg, "get_settings", lambda: Settings(database_path=str(db_path)))
+    db.init_db()
+    dates = pd.bdate_range("2023-01-03", periods=40)
+    ohlcv = pd.DataFrame({"date": dates, "open": 100.0, "high": 100.0, "low": 100.0,
+                          "close": 100.0, "adj_close": 100.0, "volume": 1.0})
+    db.upsert_ohlcv(ohlcv, "TEST", source="unit")
+    _patch_sec(monkeypatch, filed="2023-02-10")  # published six weeks into the series
+    import finance_app.metrics.valuation_history as vh
+
+    monkeypatch.setattr(vh, "ingest_fundamentals", lambda t: 0)  # no network
+    monkeypatch.setattr(vh, "fetch_earnings_events_with_fallback", lambda *a, **k: (pd.DataFrame(), None))
+
+    release = compute_valuation_history("TEST", basis="release")
+    period = compute_valuation_history("TEST", basis="period")
+    assert release["series"][0]["pe"] is None  # FY2022 not out yet on Jan 3
+    assert release["series"][-1]["pe"] == 20.0
+    assert period["series"][0]["pe"] == 20.0  # counted from the Dec 31 quarter end
+    assert period["basis"] == "period"
+
+
+def test_eps_bars_show_the_fourth_quarter_not_the_full_year():
+    earnings = [
+        {"date": "2025-09-30", "eps": 1.95, "form": "10-Q", "fp": "Q3"},
+        {"date": "2025-12-31", "eps": 7.17, "form": "10-K", "fp": "FY"},
+    ]
+    reports = [
+        {"period_end": "2025-09-30", "quarter_eps": 1.95},
+        {"period_end": "2025-12-31", "quarter_eps": 1.95},
+    ]
+    out = _with_q4_eps(earnings, reports)
+    assert out[0]["eps"] == 1.95 and out[0]["fp"] == "Q3"
+    assert out[1]["eps"] == 1.95 and out[1]["fp"] == "Q4"

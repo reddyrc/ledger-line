@@ -18,15 +18,20 @@ import {
 import { brushProps, useBrushZoom } from "../hooks/useBrushZoom";
 import type {
   EarningsPoint,
+  MultiplesBasis,
   ValuationHistoryResponse,
   ValuationMetricKey,
 } from "../types/api";
+import { BasisToggle } from "./BasisToggle";
 import { fmtCompact, fmtNum, fmtPct } from "../lib/format";
 
 type Props = {
   data?: ValuationHistoryResponse;
   loading?: boolean;
   rangeControls?: ReactNode;
+  /** When a quarter's figures start counting (release date vs quarter end). */
+  basis?: MultiplesBasis;
+  onBasisChange?: (next: MultiplesBasis) => void;
 };
 
 const METRICS: Array<{ key: ValuationMetricKey; label: string }> = [
@@ -170,7 +175,13 @@ function localStats(values: Array<number | null | undefined>) {
   return { avg, median };
 }
 
-export function ValuationHistoryPanel({ data, loading, rangeControls }: Props) {
+export function ValuationHistoryPanel({
+  data,
+  loading,
+  rangeControls,
+  basis = "release",
+  onBasisChange,
+}: Props) {
   const [metric, setMetric] = useState<ValuationMetricKey>("pe");
 
   const chartData = useMemo(() => {
@@ -255,6 +266,11 @@ export function ValuationHistoryPanel({ data, loading, rangeControls }: Props) {
 
       {rangeControls && (
         <div className="section-range-row">{rangeControls}</div>
+      )}
+      {onBasisChange && (
+        <div className="section-range-row">
+          <BasisToggle value={basis} onChange={onBasisChange} />
+        </div>
       )}
 
       <div className="chip-row valuation-stats">

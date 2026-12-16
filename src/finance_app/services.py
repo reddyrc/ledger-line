@@ -293,6 +293,7 @@ def valuation_history_payload(
     end: Optional[str] = None,
     force_refresh: bool = False,
     earnings_primary: Optional[str] = None,
+    basis: str = "release",
 ) -> dict[str, Any]:
     """Ensure data is cached and refresh earnings dates on every ticker load."""
     from finance_app.metrics.valuation_history import INDEX_BENCHMARKS
@@ -313,6 +314,7 @@ def valuation_history_payload(
         refresh=force_refresh,
         refresh_earnings=True,
         earnings_primary=earnings_primary,
+        basis=basis,
     )
 
 
@@ -636,6 +638,7 @@ def mcap_delta_payload(
     end: Optional[str] = None,
     force_refresh: bool = False,
     price_primary: Optional[str] = None,
+    basis: str = "release",
 ) -> dict[str, Any]:
     """Ensure prices are cached, then compute signed Δ market cap per ticker."""
     from finance_app.metrics.mcap_delta import MAX_SYMBOLS, compute_mcap_delta_batch
@@ -653,7 +656,7 @@ def mcap_delta_payload(
         except Exception:
             continue
     return compute_mcap_delta_batch(
-        tickers, start=start, end=end, refresh=force_refresh
+        tickers, start=start, end=end, refresh=force_refresh, basis=basis
     )
 
 
