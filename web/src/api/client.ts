@@ -206,7 +206,7 @@ export function fetchValuationHistory(
 
 export function fetchMultiples(
   symbol: string,
-  opts: { start: string; end?: string },
+  opts: { start: string; end?: string; basis?: "release" | "period" },
   signal?: AbortSignal,
 ) {
   return getJson<MultiplesResponse>(

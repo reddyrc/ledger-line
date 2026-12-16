@@ -325,9 +325,15 @@ def get_multiples_history(
     symbol: str,
     start: str = Query(..., description="YYYY-MM-DD"),
     end: Optional[str] = Query(None, description="YYYY-MM-DD (default: today)"),
+    basis: str = Query(
+        "release",
+        pattern="^(release|period)$",
+        description="When a quarter counts: release = after its earnings release "
+        "(no look-ahead); period = from its quarter-end date",
+    ),
     refresh: bool = Query(False, description="Re-fetch prices"),
 ) -> dict:
-    """Daily price with point-in-time P/E, P/S, P/B and P/FCF (no look-ahead)."""
+    """Daily price with P/E, P/S, P/B and P/FCF."""
     from datetime import date
 
     try:
@@ -338,7 +344,7 @@ def get_multiples_history(
     if start_d >= end_d:
         raise HTTPException(status_code=400, detail="start must be before end")
     result = multiples_history_payload(
-        symbol, start_d.isoformat(), end_d.isoformat(), force_refresh=refresh
+        symbol, start_d.isoformat(), end_d.isoformat(), basis=basis, force_refresh=refresh
     )
     if result.get("error") and not result.get("rows"):
         raise HTTPException(status_code=404, detail=result["error"])

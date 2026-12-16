@@ -710,9 +710,12 @@ def multiples_history_payload(
     symbol: str,
     start: str,
     end: str,
+    basis: str = "release",
     force_refresh: bool = False,
 ) -> dict[str, Any]:
-    """Point-in-time P/E, P/S, P/B, P/FCF (fundamentals counted only once published)."""
+    """P/E, P/S, P/B, P/FCF by day; `basis` says when a quarter's figures start counting."""
     from finance_app.metrics.multiples_history import compute_multiples_history
 
-    return compute_multiples_history(symbol, start, end, force_refresh=force_refresh)
+    return compute_multiples_history(
+        symbol, start, end, basis=basis, force_refresh=force_refresh
+    )

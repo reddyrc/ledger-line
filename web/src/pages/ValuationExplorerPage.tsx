@@ -16,6 +16,7 @@ import { ApiError, fetchMultiples } from "../api/client";
 import { fmtCompact, fmtPrice, normalizeTicker } from "../lib/format";
 import type {
   MultipleKey,
+  MultiplesBasis,
   MultiplesReport,
   MultiplesResponse,
   MultiplesRow,
@@ -31,6 +32,19 @@ const METRICS: Array<{ key: MultipleKey; label: string; what: string }> = [
     key: "pfcf",
     label: "P/FCF",
     what: "market cap ÷ trailing-12-month operating cash flow minus capex",
+  },
+];
+
+const BASES: Array<{ key: MultiplesBasis; label: string; what: string }> = [
+  {
+    key: "release",
+    label: "Release date",
+    what: "Each quarter counts from the trading day after its earnings release, so every day shows what investors could actually see.",
+  },
+  {
+    key: "period",
+    label: "Quarter end",
+    what: "Each quarter counts from the last day of the quarter it covers, a hindsight view that uses figures weeks before they were published.",
   },
 ];
 
@@ -564,7 +578,9 @@ function StockCard({
                           )}
                         </td>
                         <td>
-                          {r.effective ? fmtDate(r.effective) : "before period"}
+                          {r.effective
+                            ? fmtDate(r.effective)
+                            : "already counting"}
                         </td>
                         <td className="n">
                           {r.ttm_eps == null ? "—" : r.ttm_eps.toFixed(2)}
@@ -627,6 +643,8 @@ export function ValuationExplorerPage() {
   const period = (
     PERIODS.includes(params.get("p") as Period) ? params.get("p") : "YTD"
   ) as Period;
+  const basis: MultiplesBasis =
+    params.get("b") === "period" ? "period" : "release";
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
   const range = periodRange(period, from, to);
@@ -636,9 +654,12 @@ export function ValuationExplorerPage() {
   const fetchStart = [monthsAgo(120), range.start].sort()[0];
   const queries = useQueries({
     queries: tickers.map((sym) => ({
-      queryKey: ["multiples", sym, fetchStart],
+      queryKey: ["multiples", sym, fetchStart, basis],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
-        fetchMultiples(sym, { start: fetchStart }, signal),
+        fetchMultiples(sym, { start: fetchStart, basis }, signal),
+      // Keep showing this ticker's chart while the other basis loads.
+      placeholderData: (prev: MultiplesResponse | undefined) =>
+        prev?.symbol === sym ? prev : undefined,
       staleTime: 30 * 60_000,
       retry: 0,
     })),
@@ -717,6 +738,28 @@ export function ValuationExplorerPage() {
           </button>
         </form>
         <div className="vx-control-row">
+          <span className="muted small">Count results from</span>
+          <div
+            className="segmented"
+            role="group"
+            aria-label="Count results from"
+          >
+            {BASES.map((b) => (
+              <button
+                key={b.key}
+                type="button"
+                className={basis === b.key ? "active" : ""}
+                title={b.what}
+                onClick={() =>
+                  update({ b: b.key === "release" ? null : b.key })
+                }
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="vx-control-row">
           <div className="segmented" role="group" aria-label="Ratio">
             {METRICS.map((m) => (
               <button
@@ -770,7 +813,7 @@ export function ValuationExplorerPage() {
         </div>
         <p className="muted small vx-what">
           {metricInfo.label} = {metricInfo.what}. {fmtDate(range.start)} –{" "}
-          {fmtDate(range.end)}.
+          {fmtDate(range.end)}. {BASES.find((b) => b.key === basis)?.what}
         </p>
       </div>
 
@@ -818,10 +861,17 @@ export function ValuationExplorerPage() {
         <p>
           Prices are daily closes adjusted for stock splits (not dividends).
           Fundamentals come from each company's 10-Q and 10-K filings with the
-          SEC, as first reported, scaled for later splits. A quarter's figures
-          count from the trading day after its earnings release (the earnings
-          8-K; failing that the earnings calendar or the filing date); releases
-          before the open count the same day.
+          SEC, as first reported, scaled for later splits.
+        </p>
+        <p>
+          <b>Release date</b> (default): a quarter's figures count from the
+          trading day after its earnings release (the earnings 8-K; failing that
+          the earnings calendar or the filing date); releases before the open
+          count the same day. Every day shows only what had been published.{" "}
+          <b>Quarter end</b>: a quarter's figures count from the last day of the
+          quarter they cover. That lines results up with the period that earned
+          them, but for the weeks between quarter end and release it uses
+          numbers nobody had seen yet.
         </p>
         <p>
           P/E uses trailing-12-month diluted EPS. P/S, P/B and P/FCF use market

@@ -78,6 +78,8 @@ CONCEPTS: dict[str, tuple[tuple[str, ...], str, str]] = {
 }
 
 METRICS = ("pe", "ps", "pb", "pfcf")
+# When a quarter's figures start counting: its earnings release, or its period end.
+BASES = ("release", "period")
 # Heavy filers (banks issuing structured notes) spread their filing index over hundreds of
 # monthly pages; past this many, older quarters fall back to other release dates.
 MAX_EXTRA_SUBMISSION_PAGES = 4
@@ -408,9 +410,18 @@ def schedule(
     reports: list[dict[str, Any]],
     trading_days: list[dt.date],
     before_open: set[dt.date] = frozenset(),
+    basis: str = "release",
 ) -> list[dict[str, Any]]:
-    """Attach `effective`: the first trading day whose close already reflects the report."""
+    """Attach `effective`: the first trading day each report's figures count.
+
+    basis="release": the first close that already reflected the report (no look-ahead).
+    basis="period": the quarter-end date itself, so figures line up with the period they
+    cover (hindsight view: uses numbers before they were published).
+    """
     for r in reports:
+        if basis == "period":
+            r["effective"] = next((d for d in trading_days if d >= r["period_end"]), None)
+            continue
         rel = r["release"]
         same_day = any(abs((rel - d).days) <= 1 for d in before_open)
         r["effective"] = next((d for d in trading_days if d > rel or (same_day and d == rel)), None)
@@ -486,12 +497,24 @@ def compute_multiples_history(
     start: str,
     end: str,
     *,
+    basis: str = "release",
     force_refresh: bool = False,
 ) -> dict[str, Any]:
+    if basis not in BASES:
+        raise ValueError(f"basis must be one of {', '.join(BASES)}")
     symbol = symbol.upper().strip()
     start_d, end_d = _d(start), _d(end)
+    timing = (
+        "A quarter counts from the first trading day after its earnings release "
+        "(8-K Item 2.02, else the earnings calendar, else the filing date); before-open "
+        "releases count the same day. "
+        if basis == "release"
+        else "A quarter counts from its quarter-end date (hindsight view: figures are used "
+        "before they were published). "
+    )
     out: dict[str, Any] = {
         "symbol": symbol,
+        "basis": basis,
         "start": start,
         "end": end,
         "rows": [],
@@ -502,10 +525,7 @@ def compute_multiples_history(
         "warnings": [],
         "method": (
             "Multiples use the split-adjusted daily close and SEC 10-Q/10-K figures as first "
-            "reported. A quarter counts from the first trading day after its earnings release "
-            "(8-K Item 2.02, else the earnings calendar, else the filing date); before-open "
-            "releases count the same day. "
-            "P/E uses trailing-12-month diluted EPS. P/S, P/B and P/FCF use market cap = price × "
+            "reported. " + timing + "P/E uses trailing-12-month diluted EPS. P/S, P/B and P/FCF use market cap = price × "
             "the quarter's diluted weighted-average shares, against trailing-12-month revenue, "
             "book equity at quarter end, and trailing-12-month operating cash flow minus capex."
         ),
@@ -574,7 +594,7 @@ def compute_multiples_history(
             reports = build_reports(facts, splits, releases, tuple(calendar_days))
 
     days = list(window["date"])
-    schedule(reports, days, before_open)
+    schedule(reports, days, before_open, basis)
     rows = daily_rows(window, reports)
     out["rows"] = rows
     out["summary"] = _summary(rows)

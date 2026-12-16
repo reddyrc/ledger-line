@@ -829,6 +829,9 @@ export type McapDeltaResponse = {
 
 export type MultipleKey = "pe" | "ps" | "pb" | "pfcf";
 
+/** When a quarter's figures start counting: after its earnings release, or from its quarter end. */
+export type MultiplesBasis = "release" | "period";
+
 export interface MultiplesRow {
   date: string;
   close: number;
@@ -859,6 +862,7 @@ export interface MultiplesReport {
 
 export interface MultiplesResponse {
   symbol: string;
+  basis: MultiplesBasis;
   cik?: string;
   start: string;
   end: string;

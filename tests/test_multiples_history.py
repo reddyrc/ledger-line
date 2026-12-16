@@ -224,3 +224,28 @@ def test_shares_fall_back_to_net_income_over_eps():
     reps = by_label(mh.build_reports(facts, [], RELEASES))
     assert reps["Q2 FY2025"]["shares"] == pytest.approx(16.8 / 1.68)
     assert reps["Q1 FY2025"]["shares"] is None
+
+
+def test_period_basis_counts_from_quarter_end():
+    days = list(pd.bdate_range("2025-06-26", "2025-08-05").date)
+    prices = pd.DataFrame({"date": days, "close": [100.0] * len(days)})
+    reports = mh.schedule(mh.build_reports(sample_facts(), [], RELEASES), days, basis="period")
+    rows = {r["date"]: r for r in mh.daily_rows(prices, reports)}
+    assert rows["2025-06-27"]["as_of"] == "Q1 FY2025"
+    assert rows["2025-06-30"]["as_of"] == "Q2 FY2025"  # a month before the 7/31 release
+    assert rows["2025-06-30"]["pe"] == pytest.approx(100 / 6.56, abs=0.01)
+
+
+def test_compute_rejects_unknown_basis(monkeypatch):
+    with pytest.raises(ValueError):
+        mh.compute_multiples_history("X", "2025-01-01", "2025-02-01", basis="fiscal")
+
+
+def test_compute_period_basis_end_to_end(monkeypatch):
+    days = pd.bdate_range("2025-01-02", "2025-08-08")
+    ohlcv = pd.DataFrame({"date": days, "close": 50.0, "adj_close": 49.0, "source": "yfinance"})
+    _patch(monkeypatch, ohlcv)
+    out = mh.compute_multiples_history("test", "2025-06-01", "2025-08-08", basis="period")
+    assert out["basis"] == "period"
+    assert out["reports"][-1]["effective"] == "2025-06-30"
+    assert "quarter-end" in out["method"]
