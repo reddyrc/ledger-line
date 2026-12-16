@@ -1,5 +1,6 @@
 import type {
   EarningsCalendarResponse,
+  FilingsResponse,
   FundamentalsResponse,
   HistoryResponse,
   IvHistoryResponse,
@@ -87,6 +88,17 @@ export type SymbolSearchResponse = {
 export function searchSymbols(q: string, limit = 8, signal?: AbortSignal) {
   return getJson<SymbolSearchResponse>(
     `/symbols/search${qs({ q, limit: String(limit) })}`,
+    signal,
+  );
+}
+
+export function fetchFilings(
+  symbol: string,
+  opts: { refresh?: boolean } = {},
+  signal?: AbortSignal,
+) {
+  return getJson<FilingsResponse>(
+    `/symbols/${encodeURIComponent(symbol)}/filings${qs(opts)}`,
     signal,
   );
 }

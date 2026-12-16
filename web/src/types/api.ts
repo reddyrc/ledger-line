@@ -131,12 +131,68 @@ export type BalanceSheetPayload = {
   };
 };
 
+export type CashFlowHistoryPoint = {
+  period: string;
+  year: string;
+  revenue: number | null;
+  operating_income: number | null;
+  operating_cash_flow: number | null;
+  capex: number | null;
+  free_cash_flow: number | null;
+  operating_margin: number | null;
+  fcf_margin: number | null;
+};
+
 export type FundamentalsResponse = {
   ticker: string;
   ratios: Record<string, number | null>;
   raw: Record<string, number | null>;
   growth: Record<string, FundamentalsGrowthPoint[]>;
+  cash_flow_history?: CashFlowHistoryPoint[];
   balance_sheet?: BalanceSheetPayload | null;
+  disclaimer?: string;
+  error?: string;
+};
+
+export type SecFilingItem = {
+  form: string;
+  filing_date: string;
+  report_date: string | null;
+  description: string;
+  accession: string;
+  url: string;
+};
+
+export type InsiderTradeItem = {
+  date: string;
+  insider: string;
+  role: string;
+  code: string;
+  acq_disp: string;
+  shares: number;
+  price: number | null;
+  value: number | null;
+  accession: string;
+  url: string;
+};
+
+export type InsiderSummary = {
+  window_days?: number;
+  buy_count: number;
+  sell_count: number;
+  distinct_buyers?: number;
+  net_shares_purchased: number;
+  net_value_purchased: number;
+  cluster_buy: boolean;
+};
+
+export type FilingsResponse = {
+  symbol: string;
+  cik?: string | null;
+  entity_name?: string | null;
+  filings: SecFilingItem[];
+  insider_trades: InsiderTradeItem[];
+  insider_summary: InsiderSummary;
   disclaimer?: string;
   error?: string;
 };

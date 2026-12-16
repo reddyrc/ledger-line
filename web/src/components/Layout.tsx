@@ -11,6 +11,8 @@ const NAV_ITEMS = [
   { to: "/mcap", label: "Metrics Δ" },
   { to: "/screen", label: "Screener" },
   { to: "/macro", label: "Macro" },
+  { to: "/live", label: "Live Scanner" },
+  { to: "/historical", label: "Historical Lab" },
 ] as const;
 
 export function Layout() {

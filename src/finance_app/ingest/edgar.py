@@ -67,6 +67,24 @@ CONCEPT_ALIASES: dict[str, list[str]] = {
     ],
     "GrossProfit": ["GrossProfit"],
     "OperatingIncome": ["OperatingIncomeLoss"],
+    "OperatingCashFlow": [
+        "NetCashProvidedByUsedInOperatingActivities",
+        "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+    ],
+    "CapEx": [
+        "PaymentsToAcquirePropertyPlantAndEquipment",
+        "PaymentsToAcquireProductiveAssets",
+    ],
+    "DividendsPaid": [
+        "PaymentsOfDividends",
+        "PaymentsOfDividendsCommonStock",
+    ],
+    "IncomeTax": ["IncomeTaxExpenseBenefit"],
+    "PreTaxIncome": [
+        "IncomeBeforeTax",
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+        "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+    ],
     "Shares": [
         "WeightedAverageNumberOfDilutedSharesOutstanding",
         "WeightedAverageNumberOfSharesOutstandingDiluted",

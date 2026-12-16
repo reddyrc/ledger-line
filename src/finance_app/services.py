@@ -664,3 +664,43 @@ def _f(v) -> Optional[float]:
         return float(v)
     except (TypeError, ValueError):
         return None
+
+
+def filings_payload(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
+    """Return cached SEC EDGAR filings + Form 4 insider trades (6h TTL)."""
+    from datetime import datetime, timedelta, timezone
+    from finance_app.db import load_sec_filings_cache, upsert_sec_filings_cache
+    from finance_app.ingest.edgar_filings import fetch_sec_filings_and_insiders
+
+    sym = symbol.upper().strip()
+    if not force_refresh:
+        cached = load_sec_filings_cache(sym)
+        if cached and cached.get("updated_at"):
+            try:
+                dt = datetime.fromisoformat(cached["updated_at"])
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) - dt < timedelta(hours=6):
+                    return cached["payload"]
+            except ValueError:
+                pass
+
+    try:
+        payload = fetch_sec_filings_and_insiders(sym)
+        if not payload.get("error"):
+            upsert_sec_filings_cache(sym, payload)
+        return payload
+    except Exception as exc:
+        return {
+            "symbol": sym,
+            "filings": [],
+            "insider_trades": [],
+            "insider_summary": {
+                "buy_count": 0,
+                "sell_count": 0,
+                "net_shares_purchased": 0.0,
+                "net_value_purchased": 0.0,
+                "cluster_buy": False,
+            },
+            "error": str(exc),
+        }

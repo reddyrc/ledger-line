@@ -26,6 +26,7 @@ import {
   usePricePrimaryPreference,
   useEarningsPrimaryPreference,
   useAppConfig,
+  useFilings,
   useShortInterest,
   useSymbolContext,
   useTechnicals,
@@ -33,6 +34,7 @@ import {
 } from "../api/hooks";
 import type { EarningsPrimary, PricePrimary } from "../api/client";
 import { DateRangeControls } from "../components/DateRangeControls";
+import { FilingsPanel } from "../components/FilingsPanel";
 import { FundamentalsPanel } from "../components/FundamentalsPanel";
 import { MetricStrip } from "../components/MetricStrip";
 import { OptionsSummaryPanel } from "../components/OptionsSummaryPanel";
@@ -62,6 +64,7 @@ const SYMBOL_SECTIONS = [
   { id: "rolling-risk", label: "Rolling risk" },
   { id: "technicals", label: "Technicals" },
   { id: "fundamentals", label: "Fundamentals" },
+  { id: "filings", label: "Filings & Insiders" },
   { id: "news", label: "News" },
 ] as const;
 
@@ -166,6 +169,7 @@ export function SymbolPage() {
   const [rollingRef, rollingVisible] = useNearViewport<HTMLElement>();
   const [technicalsRef, technicalsVisible] = useNearViewport<HTMLElement>();
   const [fundamentalsRef, fundamentalsVisible] = useNearViewport<HTMLElement>();
+  const [filingsRef, filingsVisible] = useNearViewport<HTMLElement>();
 
   const metrics = useMetrics(symbol, bounds, benchmark, pricePrimary);
   const context = useSymbolContext(symbol, pricePrimary);
@@ -176,6 +180,7 @@ export function SymbolPage() {
     technicalsVisible,
   );
   const fundamentals = useFundamentals(symbol, fundamentalsVisible);
+  const filings = useFilings(symbol, filingsVisible);
   const valuation = useValuationHistory(
     symbol,
     valuationRange.bounds,
@@ -581,6 +586,13 @@ export function SymbolPage() {
           />
         </section>
       </div>
+
+      <section id="filings" ref={filingsRef} className="symbol-section">
+        <FilingsPanel
+          data={filings.data}
+          loading={filings.isLoading || !filingsVisible}
+        />
+      </section>
 
       {metrics.data?.disclaimer && (
         <p className="disclaimer">{metrics.data.disclaimer}</p>

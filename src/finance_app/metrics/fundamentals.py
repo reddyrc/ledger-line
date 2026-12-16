@@ -67,10 +67,15 @@ def compute_fundamental_ratios(
     revenue = raw.get("Revenue")
     net_income = raw.get("NetIncome")
     gross = raw.get("GrossProfit")
+    op_income = raw.get("OperatingIncome")
     liabilities = raw.get("Liabilities")
     shares = raw.get("Shares")
     current_assets = raw.get("CurrentAssets")
     current_liabilities = raw.get("CurrentLiabilities")
+    ocf = raw.get("OperatingCashFlow")
+    capex_raw = raw.get("CapEx")
+    capex = abs(capex_raw) if capex_raw is not None else None
+    fcf = (ocf - capex) if (ocf is not None and capex is not None) else None
 
     if shares and shares > 0:
         shares_approx = shares
@@ -79,12 +84,35 @@ def compute_fundamental_ratios(
 
     market_cap = (price * shares_approx) if (price and shares_approx) else None
 
+    # ROIC = NOPAT / Invested Capital
+    roic: Optional[float] = None
+    if op_income is not None and equity is not None:
+        tax_exp = raw.get("IncomeTax")
+        pre_tax = raw.get("PreTaxIncome")
+        if tax_exp is not None and pre_tax is not None and pre_tax > 0:
+            tax_rate = min(max(tax_exp / pre_tax, 0.0), 0.5)
+        else:
+            tax_rate = 0.21
+        nopat = op_income * (1.0 - tax_rate)
+        invested_capital = (
+            equity
+            + (raw.get("ShortTermDebt") or 0.0)
+            + (raw.get("LongTermDebt") or 0.0)
+            - (raw.get("Cash") or 0.0)
+        )
+        if invested_capital > 0:
+            roic = nopat / invested_capital
+
     ratios: dict[str, Optional[float]] = {
         "pe": (price / eps) if (price and eps and eps != 0) else None,
         "pb": (market_cap / equity) if (market_cap and equity and equity != 0) else None,
         "roe": (net_income / equity) if (net_income and equity and equity != 0) else None,
         "roa": (net_income / assets) if (net_income and assets and assets != 0) else None,
+        "roic": roic,
         "gross_margin": (gross / revenue) if (gross and revenue and revenue != 0) else None,
+        "operating_margin": (
+            (op_income / revenue) if (op_income is not None and revenue and revenue != 0) else None
+        ),
         "net_margin": (net_income / revenue) if (net_income and revenue and revenue != 0) else None,
         "debt_to_assets": (
             (liabilities / assets) if (liabilities and assets and assets != 0) else None
@@ -94,18 +122,29 @@ def compute_fundamental_ratios(
             if (current_assets and current_liabilities and current_liabilities != 0)
             else None
         ),
+        "operating_cash_flow": ocf,
+        "capex": capex,
+        "free_cash_flow": fcf,
+        "fcf_yield": (
+            (fcf / market_cap) if (fcf is not None and market_cap and market_cap > 0) else None
+        ),
+        "fcf_margin": (
+            (fcf / revenue) if (fcf is not None and revenue and revenue != 0) else None
+        ),
         "price": price,
         "market_cap_approx": market_cap,
     }
 
     history = _growth_history(ticker)
     balance_sheet = build_balance_sheet(ticker)
+    cash_flow_history = _build_cash_flow_history(history)
 
     return {
         "ticker": ticker,
         "ratios": {k: _round(v) for k, v in ratios.items()},
         "raw": {k: _round(v) for k, v in raw.items()},
         "growth": history,
+        "cash_flow_history": cash_flow_history,
         "balance_sheet": balance_sheet,
         "disclaimer": (
             "Ratios and balance sheet use SEC EDGAR XBRL tags joined to cached prices; "
@@ -211,7 +250,17 @@ def _latest_price(ticker: str) -> Optional[float]:
 
 
 def _growth_history(ticker: str) -> dict[str, list[dict[str, Any]]]:
-    df = load_fundamentals(ticker, concepts=["Revenue", "NetIncome", "EPS"])
+    df = load_fundamentals(
+        ticker,
+        concepts=[
+            "Revenue",
+            "NetIncome",
+            "EPS",
+            "OperatingIncome",
+            "OperatingCashFlow",
+            "CapEx",
+        ],
+    )
     out: dict[str, list[dict[str, Any]]] = {}
     if df.empty:
         return out
@@ -224,6 +273,8 @@ def _growth_history(ticker: str) -> dict[str, list[dict[str, Any]]]:
         prev = None
         for _, row in use.iterrows():
             val = float(row["value"])
+            if concept == "CapEx":
+                val = abs(val)
             yoy = ((val / prev) - 1.0) if prev and prev != 0 else None
             series.append(
                 {
@@ -236,6 +287,54 @@ def _growth_history(ticker: str) -> dict[str, list[dict[str, Any]]]:
             prev = val
         out[concept] = series[-12:]
     return out
+
+
+def _build_cash_flow_history(
+    growth: dict[str, list[dict[str, Any]]],
+    max_periods: int = 8,
+) -> list[dict[str, Any]]:
+    """Align multi-period Revenue, Operating Income, Operating CF, CapEx, FCF & margins."""
+    by_period: dict[str, dict[str, Optional[float]]] = {}
+    for key in (
+        "Revenue",
+        "OperatingIncome",
+        "NetIncome",
+        "OperatingCashFlow",
+        "CapEx",
+    ):
+        for pt in growth.get(key, []):
+            end = str(pt.get("end_date", ""))[:10]
+            if not end:
+                continue
+            by_period.setdefault(end, {})[key] = pt.get("value")
+
+    periods = sorted(by_period.keys())[-max_periods:]
+    rows: list[dict[str, Any]] = []
+    for p in periods:
+        d = by_period[p]
+        rev = d.get("Revenue")
+        op_inc = d.get("OperatingIncome")
+        ocf = d.get("OperatingCashFlow")
+        capex = d.get("CapEx")
+        fcf = (ocf - capex) if (ocf is not None and capex is not None) else None
+        op_margin = (op_inc / rev) if (op_inc is not None and rev and rev != 0) else None
+        fcf_margin = (fcf / rev) if (fcf is not None and rev and rev != 0) else None
+        if ocf is None and op_inc is None and rev is None:
+            continue
+        rows.append(
+            {
+                "period": p,
+                "year": p[:4],
+                "revenue": _round(rev),
+                "operating_income": _round(op_inc),
+                "operating_cash_flow": _round(ocf),
+                "capex": _round(capex),
+                "free_cash_flow": _round(fcf),
+                "operating_margin": _round(op_margin),
+                "fcf_margin": _round(fcf_margin),
+            }
+        )
+    return rows
 
 
 def _round(v: Optional[float], nd: int = 6) -> Optional[float]:

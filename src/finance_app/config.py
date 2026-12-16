@@ -59,6 +59,13 @@ class Settings(BaseSettings):
     finnhub_api_key: str = ""
     # Paid Finnhub market-data plans only (env: FINNHUB_OHLCV)
     finnhub_ohlcv: bool = False
+    # Alpaca Market Data (env: ALPACA_API_KEY, ALPACA_API_SECRET)
+    alpaca_api_key: str = ""
+    alpaca_api_secret: str = ""
+    # Alpaca equity feed: iex (free) | sip (Algo Trader Plus)
+    alpaca_feed: str = "iex"
+    # Alpaca options feed: indicative (free) | opra (Algo Trader Plus)
+    alpaca_options_feed: str = "indicative"
     # Deploy-time earnings preference: fmp | yfinance | finnhub (env: EARNINGS_PRIMARY)
     earnings_primary: str = "finnhub"
     # SEC requires a descriptive User-Agent with a contact email.
@@ -97,6 +104,13 @@ class Settings(BaseSettings):
     @property
     def finnhub_configured(self) -> bool:
         return bool((self.finnhub_api_key or "").strip())
+
+    @property
+    def alpaca_configured(self) -> bool:
+        return bool(
+            (self.alpaca_api_key or "").strip()
+            and (self.alpaca_api_secret or "").strip()
+        )
 
     @property
     def finnhub_ohlcv_enabled(self) -> bool:

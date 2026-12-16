@@ -1,5 +1,17 @@
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 
 import type { FundamentalsResponse } from "../types/api";
 import { fmtCompact, fmtNum, fmtPct, fmtPrice } from "../lib/format";
@@ -15,8 +27,15 @@ const RATIO_LABELS: Record<string, string> = {
   pb: "P/B",
   roe: "ROE",
   roa: "ROA",
+  roic: "ROIC",
   gross_margin: "Gross margin",
+  operating_margin: "Op. margin",
   net_margin: "Net margin",
+  operating_cash_flow: "Operating CF",
+  capex: "CapEx",
+  free_cash_flow: "Free cash flow",
+  fcf_yield: "FCF yield",
+  fcf_margin: "FCF margin",
   debt_to_assets: "Debt / assets",
   current_ratio: "Current ratio",
   price: "Price",
@@ -31,13 +50,26 @@ const SECTION_LABELS: Record<string, string> = {
 
 function formatRatio(key: string, v: number | null | undefined): string {
   if (key === "price") return fmtPrice(v);
-  if (key === "market_cap_approx") return fmtCompact(v);
+  if (
+    [
+      "market_cap_approx",
+      "operating_cash_flow",
+      "capex",
+      "free_cash_flow",
+    ].includes(key)
+  ) {
+    return fmtCompact(v);
+  }
   if (
     [
       "roe",
       "roa",
+      "roic",
       "gross_margin",
+      "operating_margin",
       "net_margin",
+      "fcf_yield",
+      "fcf_margin",
       "debt_to_assets",
     ].includes(key)
   ) {
@@ -92,6 +124,8 @@ function TipLabel({ tipKey, children }: { tipKey: string; children: string }) {
 }
 
 export function FundamentalsPanel({ data, loading }: Props) {
+  const [cfView, setCfView] = useState<"cash" | "margins">("cash");
+
   if (loading) {
     return (
       <div className="panel skeleton-block">
@@ -111,6 +145,7 @@ export function FundamentalsPanel({ data, loading }: Props) {
   }
 
   const revenue = data.growth?.Revenue ?? [];
+  const cfHistory = data.cash_flow_history ?? [];
   const bs = data.balance_sheet;
   const periods = bs?.history?.periods ?? [];
   const historyRows = bs?.history?.rows ?? [];
@@ -132,6 +167,78 @@ export function FundamentalsPanel({ data, loading }: Props) {
           </div>
         ))}
       </div>
+
+      {cfHistory.length > 0 && (
+        <div className="balance-sheet-wrap" style={{ marginTop: "1.25rem" }}>
+          <div className="panel-head">
+            <h4>Cash flow &amp; margins</h4>
+            <div className="pill-row">
+              <button
+                type="button"
+                className={cfView === "cash" ? "pill active" : "pill"}
+                onClick={() => setCfView("cash")}
+              >
+                Cash flow
+              </button>
+              <button
+                type="button"
+                className={cfView === "margins" ? "pill active" : "pill"}
+                onClick={() => setCfView("margins")}
+              >
+                Margins
+              </button>
+            </div>
+          </div>
+          <div style={{ width: "100%", height: 220, marginTop: "0.5rem" }}>
+            <ResponsiveContainer>
+              {cfView === "cash" ? (
+                <BarChart data={cfHistory}>
+                  <CartesianGrid stroke="var(--grid)" strokeDasharray="3 3" />
+                  <XAxis dataKey="year" tick={{ fill: "var(--muted)", fontSize: 12 }} />
+                  <YAxis
+                    tick={{ fill: "var(--muted)", fontSize: 11 }}
+                    tickFormatter={(v) => fmtCompact(Number(v))}
+                    width={62}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: "var(--bg-elevated)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 10,
+                    }}
+                    formatter={(val) => fmtCompact(Number(val))}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Bar dataKey="operating_cash_flow" name="Operating CF" fill="var(--accent)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="capex" name="CapEx" fill="var(--danger)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="free_cash_flow" name="Free CF" fill="var(--accent-2)" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              ) : (
+                <LineChart data={cfHistory}>
+                  <CartesianGrid stroke="var(--grid)" strokeDasharray="3 3" />
+                  <XAxis dataKey="year" tick={{ fill: "var(--muted)", fontSize: 12 }} />
+                  <YAxis
+                    tick={{ fill: "var(--muted)", fontSize: 11 }}
+                    tickFormatter={(v) => fmtPct(Number(v))}
+                    width={56}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: "var(--bg-elevated)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 10,
+                    }}
+                    formatter={(val) => fmtPct(Number(val))}
+                  />
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  <Line type="monotone" dataKey="operating_margin" name="Op. margin" stroke="var(--accent)" strokeWidth={2} dot={{ r: 3 }} />
+                  <Line type="monotone" dataKey="fcf_margin" name="FCF margin" stroke="var(--accent-2)" strokeWidth={2} dot={{ r: 3 }} />
+                </LineChart>
+              )}
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
 
       {latestLines.length > 0 && (
         <div className="balance-sheet-wrap">

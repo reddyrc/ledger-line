@@ -12,6 +12,7 @@ from finance_app.api import router
 from finance_app.config import get_settings
 from finance_app.db import init_db, list_known_symbols
 from finance_app.seo import inject_meta, robots_txt, sitemap_xml
+from finance_app.services_live import live_scanner
 
 # Built React assets (Docker / production). Dev still uses Vite on :5180.
 WEB_DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
@@ -22,7 +23,10 @@ async def lifespan(_app: FastAPI):
     settings = get_settings()
     settings.db_path.parent.mkdir(parents=True, exist_ok=True)
     init_db()
-    yield
+    try:
+        yield
+    finally:
+        await live_scanner.shutdown()
 
 
 app = FastAPI(

@@ -10,6 +10,7 @@ import { useEffect, useState } from "react";
 import {
   bootstrapMacro,
   fetchAppConfig,
+  fetchFilings,
   fetchFundamentals,
   fetchHistory,
   fetchMacroList,
@@ -336,6 +337,15 @@ export function useFundamentals(symbol: string, enabled = true) {
     queryKey: ["fundamentals", symbol],
     queryFn: ({ signal }) => fetchFundamentals(symbol, {}, signal),
     enabled: Boolean(symbol) && enabled,
+  });
+}
+
+export function useFilings(symbol: string, enabled = true) {
+  return useQuery({
+    queryKey: ["filings", symbol],
+    queryFn: ({ signal }) => fetchFilings(symbol, {}, signal),
+    enabled: Boolean(symbol) && enabled,
+    staleTime: 15 * 60_000,
   });
 }
 

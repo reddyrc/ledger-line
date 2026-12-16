@@ -34,6 +34,12 @@ const ScreenerPage = lazy(() =>
 const MacroPage = lazy(() =>
   import("./pages/MacroPage").then((m) => ({ default: m.MacroPage })),
 );
+const LiveScannerPage = lazy(() =>
+  import("./pages/LiveScannerPage").then((m) => ({ default: m.LiveScannerPage })),
+);
+const HistoricalPage = lazy(() =>
+  import("./pages/HistoricalPage").then((m) => ({ default: m.HistoricalPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -73,6 +79,8 @@ export default function App() {
                 <Route path="mcap" element={<McapDeltaPage />} />
                 <Route path="screen" element={<ScreenerPage />} />
                 <Route path="macro" element={<MacroPage />} />
+                <Route path="live" element={<LiveScannerPage />} />
+                <Route path="historical" element={<HistoricalPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>

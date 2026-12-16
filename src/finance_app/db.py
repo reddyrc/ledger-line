@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
@@ -151,6 +151,40 @@ CREATE TABLE IF NOT EXISTS options_iv_snapshots (
     put_oi REAL,
     PRIMARY KEY (symbol, as_of_date, expiration)
 );
+
+CREATE TABLE IF NOT EXISTS sec_filings_cache (
+    symbol TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS uoa_signal_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    contract TEXT NOT NULL,
+    underlying TEXT NOT NULL,
+    opt_type TEXT NOT NULL,
+    strike REAL NOT NULL,
+    expiration TEXT NOT NULL,
+    dte INTEGER NOT NULL,
+    side TEXT NOT NULL,
+    score REAL NOT NULL,
+    notional REAL NOT NULL,
+    volume INTEGER NOT NULL,
+    open_interest INTEGER,
+    spot_at_alert REAL NOT NULL,
+    contract_mid_at_alert REAL,
+    reasons_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    spot_15m REAL,
+    ret_15m_pct REAL,
+    spot_1h REAL,
+    ret_1h_pct REAL,
+    spot_1d REAL,
+    ret_1d_pct REAL
+);
+
+CREATE INDEX IF NOT EXISTS idx_uoa_log_created ON uoa_signal_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_uoa_log_contract ON uoa_signal_log(contract, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_ohlcv_symbol ON ohlcv(symbol);
 CREATE INDEX IF NOT EXISTS idx_fund_ticker ON fundamentals(ticker);
@@ -1121,3 +1155,252 @@ def _f(v) -> Optional[float]:
         return float(v)
     except (TypeError, ValueError):
         return None
+
+
+def load_sec_filings_cache(symbol: str) -> Optional[dict[str, Any]]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT payload_json, updated_at FROM sec_filings_cache WHERE symbol = ?",
+            (symbol.upper(),),
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        return {
+            "payload": json.loads(row["payload_json"]),
+            "updated_at": row["updated_at"],
+        }
+    except (ValueError, TypeError):
+        return None
+
+
+def upsert_sec_filings_cache(symbol: str, payload: dict[str, Any]) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO sec_filings_cache(symbol, payload_json, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(symbol) DO UPDATE SET
+                payload_json=excluded.payload_json,
+                updated_at=excluded.updated_at
+            """,
+            (symbol.upper(), json.dumps(payload), now),
+        )
+
+
+def _direction_sign(opt_type: str, side: str) -> float:
+    base = 1.0 if opt_type == "call" else -1.0
+    if side == "bid":
+        return -base
+    return base
+
+
+def log_uoa_signals(
+    signals: list[dict[str, Any]],
+    quotes: dict[str, dict[str, Any]],
+    *,
+    min_score: float = 25.0,
+    dedupe_minutes: int = 30,
+) -> int:
+    """Persist high-score UOA signals to SQLite (deduped per contract within window)."""
+    if not signals:
+        return 0
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    cutoff_iso = (now_dt - timedelta(minutes=dedupe_minutes)).isoformat()
+    inserted = 0
+
+    with get_conn() as conn:
+        for sig in signals:
+            score = float(sig.get("score") or 0.0)
+            if score < min_score:
+                continue
+            contract = str(sig.get("contract") or "")
+            underlying = str(sig.get("underlying") or "").upper()
+            q = quotes.get(underlying) or {}
+            spot = float(q.get("mid") or q.get("last") or q.get("bid") or 0.0)
+            if not contract or not underlying or spot <= 0:
+                continue
+
+            existing = conn.execute(
+                "SELECT 1 FROM uoa_signal_log WHERE contract = ? AND created_at >= ? LIMIT 1",
+                (contract, cutoff_iso),
+            ).fetchone()
+            if existing:
+                continue
+
+            conn.execute(
+                """
+                INSERT INTO uoa_signal_log(
+                    contract, underlying, opt_type, strike, expiration, dte,
+                    side, score, notional, volume, open_interest,
+                    spot_at_alert, contract_mid_at_alert, reasons_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    contract,
+                    underlying,
+                    str(sig.get("type") or "call"),
+                    float(sig.get("strike") or 0.0),
+                    str(sig.get("expiration") or ""),
+                    int(sig.get("dte") or 0),
+                    str(sig.get("side") or "mid"),
+                    score,
+                    float(sig.get("notional") or 0.0),
+                    int(sig.get("volume") or 0),
+                    sig.get("open_interest"),
+                    round(spot, 4),
+                    sig.get("mid"),
+                    json.dumps(sig.get("reasons") or []),
+                    now_iso,
+                ),
+            )
+            inserted += 1
+        conn.commit()
+    return inserted
+
+
+def grade_uoa_signals(quotes: dict[str, dict[str, Any]]) -> int:
+    """Update +15m, +1h, and +1d spot returns for logged UOA signals."""
+    if not quotes:
+        return 0
+    now_dt = datetime.now(timezone.utc)
+    updated = 0
+
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, underlying, opt_type, side, spot_at_alert, created_at,
+                   spot_15m, spot_1h, spot_1d
+            FROM uoa_signal_log
+            WHERE spot_15m IS NULL OR spot_1h IS NULL OR spot_1d IS NULL
+            ORDER BY id DESC
+            LIMIT 200
+            """
+        ).fetchall()
+
+        for row in rows:
+            sym = str(row["underlying"]).upper()
+            q = quotes.get(sym) or {}
+            spot_now = float(q.get("mid") or q.get("last") or q.get("bid") or 0.0)
+            spot_entry = float(row["spot_at_alert"] or 0.0)
+            if spot_now <= 0 or spot_entry <= 0:
+                continue
+            try:
+                created_dt = datetime.fromisoformat(str(row["created_at"]))
+            except ValueError:
+                continue
+            age_min = (now_dt - created_dt).total_seconds() / 60.0
+            sign = _direction_sign(str(row["opt_type"]), str(row["side"]))
+            raw_ret = ((spot_now - spot_entry) / spot_entry) * 100.0
+            dir_ret = round(raw_ret * sign, 2)
+
+            sets: list[str] = []
+            params: list[Any] = []
+            if row["spot_15m"] is None and age_min >= 15.0:
+                sets.extend(["spot_15m = ?", "ret_15m_pct = ?"])
+                params.extend([round(spot_now, 4), dir_ret])
+            if row["spot_1h"] is None and age_min >= 60.0:
+                sets.extend(["spot_1h = ?", "ret_1h_pct = ?"])
+                params.extend([round(spot_now, 4), dir_ret])
+            if row["spot_1d"] is None and age_min >= 1440.0:
+                sets.extend(["spot_1d = ?", "ret_1d_pct = ?"])
+                params.extend([round(spot_now, 4), dir_ret])
+
+            if sets:
+                params.append(row["id"])
+                conn.execute(
+                    f"UPDATE uoa_signal_log SET {', '.join(sets)} WHERE id = ?",
+                    params,
+                )
+                updated += 1
+        conn.commit()
+    return updated
+
+
+def list_uoa_signals(limit: int = 50) -> dict[str, Any]:
+    """Return logged UOA signals and win-rate summary across +15m, +1h, +1d."""
+    with get_conn() as conn:
+        rows_raw = conn.execute(
+            """
+            SELECT * FROM uoa_signal_log
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+
+    rows: list[dict[str, Any]] = []
+    for r in rows_raw:
+        d = dict(r)
+        try:
+            d["reasons"] = json.loads(d.pop("reasons_json", "[]"))
+        except (ValueError, TypeError):
+            d["reasons"] = []
+        rows.append(d)
+
+    def _stats(col: str) -> dict[str, Any]:
+        vals = [float(r[col]) for r in rows if r.get(col) is not None]
+        if not vals:
+            return {"count": 0, "win_rate": None, "avg_ret": None}
+        wins = sum(1 for v in vals if v > 0)
+        return {
+            "count": len(vals),
+            "win_rate": round((wins / len(vals)) * 100.0, 1),
+            "avg_ret": round(sum(vals) / len(vals), 2),
+        }
+
+    return {
+        "rows": rows,
+        "summary": {
+            "total": len(rows),
+            "m15": _stats("ret_15m_pct"),
+            "h1": _stats("ret_1h_pct"),
+            "d1": _stats("ret_1d_pct"),
+        },
+    }
+
+
+def get_repeat_flow_map(
+    symbols: list[str],
+    *,
+    lookback_days: int = 14,
+) -> dict[str, dict[str, Any]]:
+    """
+    Detect multi-day repeat UOA accumulation from uoa_signal_log.
+    Returns contract -> {days, hits, total_notional} for contracts or
+    (underlying, opt_type, expiration, side) clusters with >=2 distinct days or >=3 hits.
+    """
+    clean = [s.strip().upper() for s in symbols if s.strip()]
+    if not clean:
+        return {}
+    cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=lookback_days)).isoformat()
+    placeholders = ",".join("?" for _ in clean)
+
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"""
+            SELECT contract, underlying, opt_type, expiration, side,
+                   COUNT(*) AS hits,
+                   COUNT(DISTINCT substr(created_at, 1, 10)) AS days,
+                   SUM(notional) AS total_notional
+            FROM uoa_signal_log
+            WHERE underlying IN ({placeholders})
+              AND created_at >= ?
+            GROUP BY contract, underlying, opt_type, expiration, side
+            """,
+            [*clean, cutoff_iso],
+        ).fetchall()
+
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        hits = int(r["hits"] or 0)
+        days = int(r["days"] or 0)
+        if days >= 2 or hits >= 3:
+            out[str(r["contract"])] = {
+                "hits": hits,
+                "days": days,
+                "total_notional": round(float(r["total_notional"] or 0.0), 2),
+            }
+    return out
