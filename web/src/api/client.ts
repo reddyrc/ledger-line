@@ -8,6 +8,7 @@ import type {
   MacroSeriesResponse,
   McapDeltaResponse,
   MetricsResponse,
+  MultiplesResponse,
   OptionsContractResponse,
   OptionsResponse,
   PeerComparisonResponse,
@@ -199,6 +200,17 @@ export function fetchValuationHistory(
 ) {
   return getJson<ValuationHistoryResponse>(
     `/symbols/${encodeURIComponent(symbol)}/valuation-history${qs(opts)}`,
+    signal,
+  );
+}
+
+export function fetchMultiples(
+  symbol: string,
+  opts: { start: string; end?: string },
+  signal?: AbortSignal,
+) {
+  return getJson<MultiplesResponse>(
+    `/symbols/${encodeURIComponent(symbol)}/multiples${qs(opts)}`,
     signal,
   );
 }

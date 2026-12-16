@@ -112,6 +112,14 @@ curl "http://localhost:8000/api/v1/screen?pe_max=25&sort=momentum_12m&order=desc
 
 UI: **http://localhost:5180/screen** (or `/screen` in Docker)
 
+## Valuation explorer
+
+UI: **http://localhost:5180/valuation** (or `/valuation` in Docker). Enter several tickers, pick a
+period (1M–10Y, YTD or custom) and a ratio (P/E, P/S, P/B, P/FCF). Each day's ratio uses only
+the 10-Q/10-K figures that had been released by then (first trading day after the earnings 8-K),
+as first reported and adjusted for stock splits — no look-ahead. The page loads ten years per
+ticker once, so switching period or ratio needs no new request.
+
 ## Example API endpoints
 
 ```bash
@@ -120,6 +128,8 @@ curl "http://localhost:8000/api/v1/symbols/INTC/history?start=2020-01-01"
 curl "http://localhost:8000/api/v1/symbols/INTC/technicals"
 curl "http://localhost:8000/api/v1/symbols/INTC/fundamentals"
 curl "http://localhost:8000/api/v1/macro/VIXCLS"
+# Point-in-time P/E, P/S, P/B, P/FCF (fundamentals count only from their release date)
+curl "http://localhost:8000/api/v1/symbols/INTC/multiples?start=2020-01-01"
 ```
 
 ## Tests

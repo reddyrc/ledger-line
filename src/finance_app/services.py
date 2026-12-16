@@ -704,3 +704,15 @@ def filings_payload(symbol: str, force_refresh: bool = False) -> dict[str, Any]:
             },
             "error": str(exc),
         }
+
+
+def multiples_history_payload(
+    symbol: str,
+    start: str,
+    end: str,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    """Point-in-time P/E, P/S, P/B, P/FCF (fundamentals counted only once published)."""
+    from finance_app.metrics.multiples_history import compute_multiples_history
+
+    return compute_multiples_history(symbol, start, end, force_refresh=force_refresh)

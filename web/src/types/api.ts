@@ -824,3 +824,49 @@ export type McapDeltaResponse = {
   totals: McapDeltaTotals;
   disclaimer: string;
 };
+
+// ---- Point-in-time valuation multiples (/symbols/{symbol}/multiples) ----
+
+export type MultipleKey = "pe" | "ps" | "pb" | "pfcf";
+
+export interface MultiplesRow {
+  date: string;
+  close: number;
+  pe: number | null;
+  ps: number | null;
+  pb: number | null;
+  pfcf: number | null;
+  market_cap: number | null;
+  ttm_eps: number | null;
+  /** Latest quarter whose results had been published on this date, e.g. "Q3 FY2026". */
+  as_of: string | null;
+}
+
+export interface MultiplesReport {
+  label: string;
+  period_end: string;
+  release: string;
+  release_source: string;
+  /** First trading day these results count; null if already in effect at the start. */
+  effective: string | null;
+  quarter_eps: number | null;
+  ttm_eps: number | null;
+  ttm_revenue: number | null;
+  ttm_fcf: number | null;
+  equity: number | null;
+  shares: number | null;
+}
+
+export interface MultiplesResponse {
+  symbol: string;
+  cik?: string;
+  start: string;
+  end: string;
+  rows: MultiplesRow[];
+  reports: MultiplesReport[];
+  splits: Array<{ date: string; ratio: number }>;
+  price_source: string | null;
+  warnings: string[];
+  method: string;
+  error?: string;
+}

@@ -9,6 +9,7 @@ const NAV_ITEMS = [
   { to: "/strategies", label: "Strategies" },
   { to: "/earnings", label: "Earnings" },
   { to: "/mcap", label: "Metrics Δ" },
+  { to: "/valuation", label: "Valuation" },
   { to: "/screen", label: "Screener" },
   { to: "/macro", label: "Macro" },
   { to: "/live", label: "Live Scanner" },

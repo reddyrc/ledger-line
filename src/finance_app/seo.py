@@ -21,7 +21,7 @@ DEFAULT_DESCRIPTION = (
 )
 
 # Client routes that should appear in the sitemap
-STATIC_ROUTES = ["/", "/strategies", "/earnings", "/mcap", "/screen", "/macro"]
+STATIC_ROUTES = ["/", "/strategies", "/earnings", "/mcap", "/screen", "/macro", "/valuation"]
 
 # Always list these liquid tickers even before the DB has cached data
 SEED_SYMBOLS = [
@@ -114,6 +114,12 @@ def meta_for_path(path: str) -> dict[str, str]:
             f"Stock screener — value & momentum filters | {SITE_NAME}",
             "Screen US stocks by P/E, P/B, P/S, ROE, momentum, volatility, "
             "and drawdown using free fundamental and price data.",
+        ),
+        "valuation": (
+            f"Valuation explorer — P/E, P/S, P/B & P/FCF history | {SITE_NAME}",
+            "Compare price with trailing P/E, price/sales, price/book and "
+            "price/free cash flow for US stocks over any period, using only the "
+            "results that had been published on each day.",
         ),
         "macro": (
             f"Macro dashboard — rates & economic series | {SITE_NAME}",

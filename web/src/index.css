@@ -2273,3 +2273,51 @@ input {
   font-size: 0.8rem;
   white-space: nowrap;
 }
+
+/* ---- Valuation explorer ---- */
+:root,
+[data-theme="dark"] {
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+}
+[data-theme="light"] {
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --series-5: #ee7fac; --series-6: #008a17; --series-7: #6a4ce2; --series-8: #ec4647;
+}
+.vx-controls { display: flex; flex-direction: column; gap: 0.75rem; }
+.vx-control-row { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; align-items: center; }
+.vx-control-row .segmented { flex-wrap: wrap; }
+.vx-dates { display: inline-flex; gap: 0.5rem; align-items: center; }
+.vx-dates input {
+  font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--bg-elevated); color: var(--text);
+}
+.vx-what { margin: 0; }
+.vx-compare, .vx-cards {
+  display: grid; gap: 1rem; margin-top: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr));
+}
+.vx-card { min-width: 0; }
+.vx-ticker { display: inline-flex; align-items: center; gap: 0.5rem; }
+.vx-ticker i, .vx-legend i { display: inline-block; border-radius: 999px; }
+.vx-ticker i { width: 10px; height: 10px; }
+.vx-legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.4rem; }
+.vx-legend span { display: inline-flex; align-items: center; gap: 0.4rem; }
+.vx-legend i { width: 14px; height: 3px; }
+.vx-charts { margin-top: 0.5rem; }
+.vx-chart-label { margin: 0.4rem 0 0.1rem 0.25rem; }
+.vx-error { color: var(--danger); }
+.vx-card .banner { margin: 0.5rem 0; }
+.vx-details { margin: 0.75rem 0 0.25rem; }
+.vx-table-wrap { overflow-x: auto; }
+.vx-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-top: 0.4rem; }
+.vx-table th, .vx-table td { padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.vx-table th { color: var(--muted); font-weight: 600; }
+.vx-table .n { text-align: right; }
+.vx-method { margin-top: 1.5rem; max-width: 80ch; }
+.vx-method p { line-height: 1.5; }
+.vx-form { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.vx-input {
+  flex: 1 1 14rem; min-width: 0; font: inherit; padding: 0.55rem 0.75rem;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elevated); color: var(--text);
+}

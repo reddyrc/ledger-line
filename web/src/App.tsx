@@ -41,6 +41,12 @@ const HistoricalPage = lazy(() =>
   import("./pages/HistoricalPage").then((m) => ({ default: m.HistoricalPage })),
 );
 
+const ValuationExplorerPage = lazy(() =>
+  import("./pages/ValuationExplorerPage").then((m) => ({
+    default: m.ValuationExplorerPage,
+  })),
+);
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -81,6 +87,7 @@ export default function App() {
                 <Route path="macro" element={<MacroPage />} />
                 <Route path="live" element={<LiveScannerPage />} />
                 <Route path="historical" element={<HistoricalPage />} />
+                <Route path="valuation" element={<ValuationExplorerPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
             </Routes>

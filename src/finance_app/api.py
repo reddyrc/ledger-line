@@ -52,6 +52,7 @@ from finance_app.services import (
     fundamentals_payload,
     macro_payload,
     mcap_delta_payload,
+    multiples_history_payload,
     screen_payload,
     screen_refresh_payload,
     screen_sectors_payload,
@@ -315,6 +316,31 @@ def get_valuation_history(
         earnings_primary=_parse_earnings_source(earnings_source),
     )
     if result.get("error") and not result.get("series"):
+        raise HTTPException(status_code=404, detail=result["error"])
+    return result
+
+
+@router.get("/symbols/{symbol}/multiples")
+def get_multiples_history(
+    symbol: str,
+    start: str = Query(..., description="YYYY-MM-DD"),
+    end: Optional[str] = Query(None, description="YYYY-MM-DD (default: today)"),
+    refresh: bool = Query(False, description="Re-fetch prices"),
+) -> dict:
+    """Daily price with point-in-time P/E, P/S, P/B and P/FCF (no look-ahead)."""
+    from datetime import date
+
+    try:
+        start_d = date.fromisoformat(start)
+        end_d = date.fromisoformat(end) if end else date.today()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Dates must look like 2026-01-31")
+    if start_d >= end_d:
+        raise HTTPException(status_code=400, detail="start must be before end")
+    result = multiples_history_payload(
+        symbol, start_d.isoformat(), end_d.isoformat(), force_refresh=refresh
+    )
+    if result.get("error") and not result.get("rows"):
         raise HTTPException(status_code=404, detail=result["error"])
     return result
 
