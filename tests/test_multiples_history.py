@@ -261,3 +261,20 @@ def test_eps_falls_back_to_net_income_over_shares():
     ])
     reps = by_label(mh.build_reports(facts, [], RELEASES))
     assert reps["Q2 FY2025"]["ttm_eps"] == pytest.approx((33 + 55 - 22) / 10.0)
+
+
+def test_continuing_operations_eps_fills_in_only_when_plain_eps_is_missing():
+    def fact(tag_val, start, end, filed):
+        return {"start": start, "end": end, "val": tag_val, "filed": filed, "form": "10-K",
+                "fp": "FY", "fy": 2025, "accn": "K"}
+
+    both = {"facts": {"us-gaap": {
+        "EarningsPerShareDiluted": {"units": {"USD/shares": [fact(4.0, "2025-01-01", "2025-12-31", "2026-02-01")]}},
+        "IncomeLossFromContinuingOperationsPerDilutedShare": {"units": {"USD/shares": [
+            fact(4.5, "2025-01-01", "2025-12-31", "2026-02-01"),
+            fact(3.0, "2024-01-01", "2024-12-31", "2025-02-01"),
+        ]}},
+    }}}
+    eps = mh.extract_facts(both)["eps"]
+    assert eps[("2025-01-01", "2025-12-31")]["val"] == 4.0  # plain EPS wins in the same filing
+    assert eps[("2024-01-01", "2024-12-31")]["val"] == 3.0  # continuing-ops EPS fills the gap

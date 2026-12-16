@@ -41,7 +41,17 @@ DAY = dt.timedelta(days=1)
 
 # name -> (us-gaap tags, unit, kind). Flows have a start date; instants don't.
 CONCEPTS: dict[str, tuple[tuple[str, ...], str, str]] = {
-    "eps": (("EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"), "USD/shares", "flow"),
+    # Later tags only fill periods the earlier ones don't cover (same filing: first tag wins).
+    # Some filers (MNST, WEC, VRSN in 2026) tag EPS only as continuing-operations EPS.
+    "eps": (
+        (
+            "EarningsPerShareDiluted",
+            "EarningsPerShareBasicAndDiluted",
+            "IncomeLossFromContinuingOperationsPerDilutedShare",
+        ),
+        "USD/shares",
+        "flow",
+    ),
     "revenue": (
         (
             "Revenues",
@@ -65,7 +75,15 @@ CONCEPTS: dict[str, tuple[tuple[str, ...], str, str]] = {
         "flow",
     ),
     "capex": (("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"), "USD", "flow"),
-    "net_income": (("NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersDiluted"), "USD", "flow"),
+    "net_income": (
+        (
+            "NetIncomeLoss",
+            "NetIncomeLossAvailableToCommonStockholdersDiluted",
+            "NetIncomeLossAvailableToCommonStockholdersBasic",
+        ),
+        "USD",
+        "flow",
+    ),
     # Used by the fundamentals panel's margins and ROIC (trailing twelve months).
     "gross_profit": (("GrossProfit",), "USD", "flow"),
     "operating_income": (("OperatingIncomeLoss",), "USD", "flow"),
