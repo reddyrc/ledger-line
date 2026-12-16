@@ -182,7 +182,7 @@ def test_price_fallback_order_finnhub_primary():
     with (
         patch("finance_app.ingest.get_settings", return_value=settings),
         patch("finance_app.ingest.finnhub_configured", return_value=True),
-        patch("finance_app.ingest.tiingo_configured", return_value=True),
+        patch("finance_app.ingest.tiingo_available", return_value=True),
         patch("finance_app.ingest.fetch_ohlcv_finnhub", side_effect=fake_fh),
         patch("finance_app.ingest.fetch_tiingo_ohlcv", side_effect=fake_ti),
         patch("finance_app.ingest.fetch_stooq_ohlcv", side_effect=fake_st),
@@ -221,7 +221,7 @@ def test_finnhub_ohlcv_skipped_when_disabled():
     with (
         patch("finance_app.ingest.get_settings", return_value=settings),
         patch("finance_app.ingest.finnhub_configured", return_value=True),
-        patch("finance_app.ingest.tiingo_configured", return_value=True),
+        patch("finance_app.ingest.tiingo_available", return_value=True),
         patch("finance_app.ingest.fetch_ohlcv_finnhub", side_effect=fake_fh),
         patch("finance_app.ingest.fetch_tiingo_ohlcv", side_effect=fake_ti),
         patch("finance_app.ingest.fetch_stooq_ohlcv", return_value=empty),

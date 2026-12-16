@@ -618,6 +618,15 @@ def count_screen_snapshots() -> int:
         return int(row["n"]) if row else 0
 
 
+def screen_snapshot_tickers(*, ok_only: bool = True) -> set[str]:
+    """Tickers that already have a snapshot (by default only ones without an error)."""
+    sql = "SELECT ticker FROM screen_snapshots"
+    if ok_only:
+        sql += " WHERE error IS NULL OR error = ''"
+    with get_conn() as conn:
+        return {str(r["ticker"]) for r in conn.execute(sql).fetchall()}
+
+
 def get_screen_snapshot(ticker: str) -> Optional[dict]:
     with get_conn() as conn:
         row = conn.execute(

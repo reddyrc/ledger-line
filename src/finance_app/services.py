@@ -619,6 +619,8 @@ def screen_refresh_payload(
     offset: int = 0,
     sleep_s: float = 0.25,
     skip_fundamentals: bool = False,
+    price_primary: Optional[str] = "yfinance",
+    missing_only: bool = False,
 ) -> dict[str, Any]:
     from finance_app.ingest.screener import refresh_screener
 
@@ -628,6 +630,8 @@ def screen_refresh_payload(
         offset=offset,
         sleep_s=sleep_s,
         skip_fundamentals=skip_fundamentals,
+        price_primary=price_primary,
+        missing_only=missing_only,
     )
 
 

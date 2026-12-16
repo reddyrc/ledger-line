@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any, Optional
 
 import httpx
 import pandas as pd
 
 from finance_app.config import get_settings
-from finance_app.ingest.http import _REAL_HTTPX_CLIENT, get_shared_client, get_with_retry
+from finance_app.ingest.http import (
+    _REAL_HTTPX_CLIENT,
+    _RETRY_STATUSES,
+    get_shared_client,
+    get_with_retry,
+)
 
 TIINGO_DAILY = "https://api.tiingo.com/tiingo/daily"
 TIINGO_NEWS = "https://api.tiingo.com/tiingo/news"
@@ -31,6 +38,74 @@ def _api_key() -> str:
 
 def tiingo_configured() -> bool:
     return bool(_api_key())
+
+
+# Tiingo's limits are per hour and per day (the free plan allows 50 requests an hour),
+# so once it says the allowance is used up, retrying soon only makes pages wait.
+# Skip Tiingo for a while and let callers fall back to the next price source.
+LIMIT_COOLDOWN_S = 15 * 60
+_NO_429 = _RETRY_STATUSES - {429}
+_cooldown_lock = threading.Lock()
+_cooldown_until = 0.0
+
+
+def tiingo_limited() -> bool:
+    """True while Tiingo is skipped after it reported its request limit."""
+    return time.monotonic() < _cooldown_until
+
+
+def tiingo_available() -> bool:
+    return tiingo_configured() and not tiingo_limited()
+
+
+def _start_cooldown() -> None:
+    global _cooldown_until
+    with _cooldown_lock:
+        _cooldown_until = time.monotonic() + LIMIT_COOLDOWN_S
+
+
+def reset_tiingo_cooldown() -> None:
+    global _cooldown_until
+    with _cooldown_lock:
+        _cooldown_until = 0.0
+
+
+def _over_limit(resp: httpx.Response) -> bool:
+    if resp.status_code == 429:
+        return True
+    if resp.status_code != 200:
+        return False
+    text = resp.text if isinstance(resp.text, str) else ""
+    head = text[:300].lower().lstrip()
+    if "request allocation" in head:  # "You have run over your hourly request allocation"
+        return True
+    return not head.startswith(("[", "{")) and ("limit" in head or "allocation" in head)
+
+
+def _get(
+    url: str,
+    key: str,
+    *,
+    params: Optional[dict[str, str]] = None,
+    timeout: float = 30.0,
+) -> Optional[httpx.Response]:
+    """GET from Tiingo, or None while (or because) the request limit is reached."""
+    if tiingo_limited():
+        return None
+    if httpx.Client is _REAL_HTTPX_CLIENT:
+        resp = get_with_retry(
+            get_shared_client(timeout), url, params=params, headers=_headers(key),
+            retry_statuses=_NO_429,
+        )
+    else:
+        with httpx.Client(timeout=timeout, trust_env=False) as client:
+            resp = get_with_retry(
+                client, url, params=params, headers=_headers(key), retry_statuses=_NO_429
+            )
+    if _over_limit(resp):
+        _start_cooldown()
+        return None
+    return resp
 
 
 # Tiingo returns only the latest bar when startDate is omitted.
@@ -63,14 +138,8 @@ def fetch_tiingo_ohlcv(
 
     url = f"{TIINGO_DAILY}/{symbol}/prices"
     try:
-        if httpx.Client is _REAL_HTTPX_CLIENT:
-            resp = get_with_retry(
-                get_shared_client(60.0), url, params=params, headers=_headers(key)
-            )
-        else:
-            with httpx.Client(timeout=60.0, trust_env=False) as client:
-                resp = get_with_retry(client, url, params=params, headers=_headers(key))
-        if resp.status_code != 200:
+        resp = _get(url, key, params=params, timeout=60.0)
+        if resp is None or resp.status_code != 200:
             return EMPTY_OHLCV.copy()
         rows = resp.json()
     except (httpx.HTTPError, ValueError):
@@ -129,18 +198,8 @@ def fetch_tiingo_meta(
 
     symbol = symbol.upper()
     try:
-        if httpx.Client is _REAL_HTTPX_CLIENT:
-            resp = get_with_retry(
-                get_shared_client(30.0),
-                f"{TIINGO_DAILY}/{symbol}",
-                headers=_headers(key),
-            )
-        else:
-            with httpx.Client(timeout=30.0, trust_env=False) as client:
-                resp = get_with_retry(
-                    client, f"{TIINGO_DAILY}/{symbol}", headers=_headers(key)
-                )
-        if resp.status_code != 200:
+        resp = _get(f"{TIINGO_DAILY}/{symbol}", key)
+        if resp is None or resp.status_code != 200:
             return empty
         data = resp.json()
     except (httpx.HTTPError, ValueError):
@@ -179,16 +238,8 @@ def fetch_tiingo_news(
         "sortBy": "publishedDate",
     }
     try:
-        if httpx.Client is _REAL_HTTPX_CLIENT:
-            resp = get_with_retry(
-                get_shared_client(30.0), TIINGO_NEWS, params=params, headers=_headers(key)
-            )
-        else:
-            with httpx.Client(timeout=30.0, trust_env=False) as client:
-                resp = get_with_retry(
-                    client, TIINGO_NEWS, params=params, headers=_headers(key)
-                )
-        if resp.status_code != 200:
+        resp = _get(TIINGO_NEWS, key, params=params)
+        if resp is None or resp.status_code != 200:
             return []
         rows = resp.json()
     except (httpx.HTTPError, ValueError):

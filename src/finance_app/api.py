@@ -667,6 +667,14 @@ def post_screen_refresh(
     offset: int = Query(0, ge=0),
     sleep: float = Query(0.25, ge=0, le=5),
     skip_fundamentals: bool = Query(False),
+    price_source: Optional[str] = Query(
+        "yfinance",
+        description="Price source for the refresh: yfinance (default, keeps Tiingo's "
+        "hourly allowance for page views) | tiingo | finnhub",
+    ),
+    missing_only: bool = Query(
+        False, description="Only tickers without a good snapshot yet (offset/limit apply to those)"
+    ),
 ) -> dict:
     """Rebuild screener snapshots. Can take a long time for full S&P 500."""
     return screen_refresh_payload(
@@ -674,6 +682,8 @@ def post_screen_refresh(
         offset=offset,
         sleep_s=sleep,
         skip_fundamentals=skip_fundamentals,
+        price_primary=_parse_price_source(price_source),
+        missing_only=missing_only,
     )
 
 

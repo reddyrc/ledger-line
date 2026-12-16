@@ -233,7 +233,7 @@ def test_fallback_skips_tiingo_without_key(tmp_path, monkeypatch):
     )
 
     with patch(
-        "finance_app.ingest.tiingo_configured", return_value=False
+        "finance_app.ingest.tiingo_available", return_value=False
     ), patch(
         "finance_app.ingest.fetch_stooq_ohlcv", return_value=stooq_df
     ) as mock_s, patch(
@@ -253,3 +253,76 @@ def test_normalize_price_primary():
     assert normalize_price_primary("tiingo") == "tiingo"
     assert normalize_price_primary("nope") == "tiingo"
     assert normalize_price_primary(None) == "tiingo"
+
+
+# --- request limit: stop asking Tiingo for a while instead of making pages wait ---
+
+
+@pytest.fixture()
+def no_cooldown():
+    from finance_app.ingest import prices_tiingo
+
+    prices_tiingo.reset_tiingo_cooldown()
+    yield prices_tiingo
+    prices_tiingo.reset_tiingo_cooldown()
+
+
+def _client_returning(*responses):
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.get.side_effect = list(responses)
+    return client
+
+
+def _resp(status, body=None, text=""):
+    r = MagicMock()
+    r.status_code = status
+    r.json.return_value = body
+    r.text = text
+    r.headers = {}
+    return r
+
+
+def test_limit_response_is_not_retried_and_starts_cooldown(no_cooldown):
+    client = _client_returning(_resp(429, text='{"detail":"over your hourly request allocation"}'))
+    with patch("finance_app.ingest.prices_tiingo.httpx.Client", return_value=client):
+        df = fetch_tiingo_ohlcv("AAPL", api_key="k")
+        assert df.empty
+        assert client.get.call_count == 1  # no back-off retries on an hourly limit
+        assert no_cooldown.tiingo_limited()
+        # While cooling down, nothing is sent at all.
+        assert fetch_tiingo_ohlcv("MSFT", api_key="k").empty
+        assert fetch_tiingo_meta("MSFT", api_key="k")["name"] is None
+        assert client.get.call_count == 1
+
+
+def test_limit_message_with_status_200_counts_too(no_cooldown):
+    msg = "Error: You have run over your hourly request allocation. Please upgrade."
+    client = _client_returning(_resp(200, text=msg))
+    with patch("finance_app.ingest.prices_tiingo.httpx.Client", return_value=client):
+        assert fetch_tiingo_ohlcv("AAPL", api_key="k").empty
+    assert no_cooldown.tiingo_limited()
+
+
+def test_ordinary_errors_do_not_start_cooldown(no_cooldown):
+    client = _client_returning(_resp(404, text='{"detail":"Not found"}'))
+    with patch("finance_app.ingest.prices_tiingo.httpx.Client", return_value=client):
+        assert fetch_tiingo_ohlcv("ZZZZ", api_key="k").empty
+    assert not no_cooldown.tiingo_limited()
+
+
+def test_fallback_skips_tiingo_while_limited(no_cooldown, monkeypatch):
+    import finance_app.ingest as ingest
+
+    calls = []
+    monkeypatch.setattr(ingest, "fetch_tiingo_ohlcv", lambda *a, **k: calls.append("tiingo") or pd.DataFrame())
+    monkeypatch.setattr(ingest, "fetch_stooq_ohlcv", lambda *a, **k: calls.append("stooq") or pd.DataFrame())
+    yahoo = pd.DataFrame({"date": [pd.Timestamp("2026-12-15")], "open": [1.0], "high": [1.0],
+                          "low": [1.0], "close": [1.0], "adj_close": [1.0], "volume": [1.0]})
+    monkeypatch.setattr(ingest, "fetch_yfinance_ohlcv", lambda *a, **k: calls.append("yfinance") or yahoo)
+    monkeypatch.setattr(no_cooldown, "_api_key", lambda: "k")
+
+    no_cooldown._start_cooldown()
+    df, source = ingest._fetch_with_fallback("AAPL", primary="tiingo")
+    assert source == "yfinance" and not df.empty
+    assert calls == ["stooq", "yfinance"]

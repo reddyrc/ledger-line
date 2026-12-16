@@ -48,13 +48,18 @@ def get_with_retry(
     params: Optional[dict[str, Any]] = None,
     headers: Optional[dict[str, str]] = None,
     max_retries: int = 2,
+    retry_statuses: frozenset[int] = _RETRY_STATUSES,
 ) -> httpx.Response:
-    """GET with exponential backoff + jitter on 429/5xx and transport errors."""
+    """GET with exponential backoff + jitter on 429/5xx and transport errors.
+
+    Pass ``retry_statuses`` without 429 for providers whose limit is hourly or daily,
+    where waiting a few seconds can't help.
+    """
     last_exc: Optional[Exception] = None
     for attempt in range(max_retries + 1):
         try:
             resp = client.get(url, params=params, headers=headers)
-            if resp.status_code not in _RETRY_STATUSES or attempt == max_retries:
+            if resp.status_code not in retry_statuses or attempt == max_retries:
                 return resp
             time.sleep(_retry_delay(attempt, resp))
         except httpx.HTTPError as exc:

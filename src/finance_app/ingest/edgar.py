@@ -236,7 +236,17 @@ def _store_ttm_snapshot(ticker: str, companyfacts: dict) -> None:
     try:
         prices = load_ohlcv(ticker)
         raw = prices[prices["source"].isin(mh.RAW_CLOSE_SOURCES)] if not prices.empty else prices
-        splits = mh.detect_splits(raw) if not raw.empty else []
+        if not raw.empty:
+            splits = mh.detect_splits(raw)
+        elif prices.empty:
+            splits = []
+        else:
+            # Yahoo closes are already split-adjusted, so a split can't be seen in them;
+            # ask Yahoo for the dates so per-share figures match today's share count.
+            try:
+                splits = mh.yahoo_splits(ticker)
+            except Exception:
+                splits = []
         snap = mh.ttm_snapshot(mh.extract_facts(companyfacts), splits)
         if snap:
             upsert_fundamentals_ttm(ticker, snap)

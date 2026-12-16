@@ -10,7 +10,7 @@ from finance_app.config import get_settings, normalize_price_primary
 from finance_app.db import get_meta, get_meta_updated_at, load_ohlcv, upsert_ohlcv
 from finance_app.ingest.finnhub import fetch_ohlcv_finnhub, finnhub_configured
 from finance_app.ingest.prices_stooq import fetch_stooq_ohlcv
-from finance_app.ingest.prices_tiingo import fetch_tiingo_ohlcv, tiingo_configured
+from finance_app.ingest.prices_tiingo import fetch_tiingo_ohlcv, tiingo_available
 from finance_app.ingest.prices_yfinance import fetch_yfinance_ohlcv
 
 EMPTY_OHLCV = pd.DataFrame(
@@ -81,7 +81,9 @@ def _needs_primary_upgrade(
     if cached.empty:
         return False
     if primary == "tiingo":
-        if not tiingo_configured():
+        # Not configured, or over its request limit: keep what's cached rather than
+        # re-downloading the whole history from a fallback source.
+        if not tiingo_available():
             return False
         if "source" not in cached.columns:
             return get_meta(f"ohlcv:{symbol}") != "tiingo"
@@ -190,7 +192,7 @@ def _fetch_with_fallback(
         return None
 
     def try_tiingo() -> Optional[tuple[pd.DataFrame, str]]:
-        if not tiingo_configured():
+        if not tiingo_available():
             return None
         try:
             df = fetch_tiingo_ohlcv(symbol, start=start, end=end)

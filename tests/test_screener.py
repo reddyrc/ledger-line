@@ -70,3 +70,43 @@ def test_screen_metrics_and_query(tmp_path, monkeypatch):
     )
     assert total == 1
     assert rows[0]["ticker"] == "AAA"
+
+
+def test_refresh_uses_yahoo_and_can_fill_only_the_gaps(tmp_path, monkeypatch):
+    import finance_app.config as cfg
+    import finance_app.db as db
+    import finance_app.ingest.screener as scr
+    from finance_app.config import Settings
+
+    db_path = tmp_path / "refresh.db"
+    monkeypatch.setenv("DATABASE_PATH", str(db_path))
+    cfg.get_settings.cache_clear()
+    monkeypatch.setattr(cfg, "get_settings", lambda: Settings(database_path=str(db_path)))
+    db.init_db()
+
+    universe = [{"ticker": t, "name": t, "sector": "X"} for t in ("AAA", "BBB", "CCC", "DDD")]
+    monkeypatch.setattr(scr, "list_universe", lambda _u: universe)
+    fetched = []
+    monkeypatch.setattr(
+        scr, "get_or_fetch_ohlcv",
+        lambda t, force_refresh=False, price_primary=None: fetched.append((t, price_primary)),
+    )
+    monkeypatch.setattr(scr, "ingest_fundamentals", lambda t: 0)
+    monkeypatch.setattr(scr, "compute_screen_metrics", lambda t: {"ticker": t, "price": 1.0})
+
+    # AAA is done; BBB has a failed row, so it still counts as missing.
+    db.upsert_screen_snapshot({"ticker": "AAA", "price": 1.0})
+    db.upsert_screen_snapshot({"ticker": "BBB", "error": "no_price_data"})
+
+    out = scr.refresh_screener(limit=2, missing_only=True, sleep_s=0)
+    assert [t for t, _ in fetched] == ["BBB", "CCC"]
+    assert {src for _, src in fetched} == {"yfinance"}
+    assert out["processed"] == 2 and out["remaining"] == 1 and out["price_source"] == "yfinance"
+
+    fetched.clear()
+    out = scr.refresh_screener(limit=2, missing_only=True, sleep_s=0)
+    assert [t for t, _ in fetched] == ["DDD"] and out["remaining"] == 0
+
+    fetched.clear()
+    out = scr.refresh_screener(limit=2, missing_only=True, sleep_s=0)
+    assert fetched == [] and out["processed"] == 0

@@ -105,3 +105,24 @@ def test_ingest_saves_snapshot_from_the_same_download(fresh_db):
     snap = fresh_db.load_fundamentals_ttm("BBB")
     assert snap["ttm_eps"] == 4.0 and snap["ttm_revenue"] == 800.0
     assert snap["label"] == "Q4 FY2024"
+
+
+def test_snapshot_asks_yahoo_for_splits_when_prices_are_already_adjusted(fresh_db, monkeypatch):
+    """Yahoo closes hide splits, so per-share figures need Yahoo's split dates."""
+    from finance_app.ingest.edgar import _store_ttm_snapshot
+
+    prices = pd.DataFrame({"date": pd.bdate_range("2025-01-02", periods=5), "open": 10.0,
+                           "high": 10.0, "low": 10.0, "close": 10.0, "adj_close": 10.0,
+                           "volume": 1.0})
+    fresh_db.upsert_ohlcv(prices, "SPL", source="yfinance")
+    monkeypatch.setattr(mh, "yahoo_splits", lambda t: [(pd.Timestamp("2025-06-01").date(), 2.0)])
+
+    def fact(val):
+        return {"start": "2024-01-01", "end": "2024-12-31", "val": val, "filed": "2025-02-01",
+                "form": "10-K", "fp": "FY", "fy": 2024, "accn": "K"}
+
+    companyfacts = {"facts": {"us-gaap": {
+        "EarningsPerShareDiluted": {"units": {"USD/shares": [fact(4.0)]}},
+    }}}
+    _store_ttm_snapshot("SPL", companyfacts)
+    assert fresh_db.load_fundamentals_ttm("SPL")["ttm_eps"] == 2.0  # 2-for-1 after filing
