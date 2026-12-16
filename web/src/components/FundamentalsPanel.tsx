@@ -31,9 +31,9 @@ const RATIO_LABELS: Record<string, string> = {
   gross_margin: "Gross margin",
   operating_margin: "Op. margin",
   net_margin: "Net margin",
-  operating_cash_flow: "Operating CF",
-  capex: "CapEx",
-  free_cash_flow: "Free cash flow",
+  operating_cash_flow: "Operating CF (TTM)",
+  capex: "CapEx (TTM)",
+  free_cash_flow: "Free cash flow (TTM)",
   fcf_yield: "FCF yield",
   fcf_margin: "FCF margin",
   debt_to_assets: "Debt / assets",
@@ -155,7 +155,10 @@ export function FundamentalsPanel({ data, loading }: Props) {
     <div className="panel fade-in fundamentals-panel">
       <div className="panel-head">
         <h3>Fundamentals</h3>
-        <span className="muted small">SEC EDGAR</span>
+        <span className="muted small">
+          SEC EDGAR
+          {data.ttm_through ? ` · trailing 12 months through ${data.ttm_through}` : ""}
+        </span>
       </div>
       <div className="ratio-grid">
         {Object.entries(RATIO_LABELS).map(([key, label]) => (

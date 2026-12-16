@@ -4,8 +4,12 @@ from typing import Any, Optional
 
 import pandas as pd
 
-from finance_app.db import load_fundamentals, load_ohlcv
-from finance_app.ingest.edgar import ingest_fundamentals, latest_fundamental_values
+from finance_app.db import load_fundamentals, load_fundamentals_ttm, load_ohlcv
+from finance_app.ingest.edgar import (
+    ingest_fundamentals,
+    latest_fundamental_values,
+    merge_ttm_values,
+)
 
 # Ordered balance-sheet presentation (SEC XBRL canonical keys).
 BALANCE_SHEET_LINES: list[dict[str, str]] = [
@@ -40,13 +44,17 @@ def compute_fundamental_ratios(
     """
     ticker = ticker.upper()
     existing = load_fundamentals(ticker)
-    if refresh or existing.empty:
+    if refresh or existing.empty or load_fundamentals_ttm(ticker) is None:
+        error: Optional[str] = None
         try:
             ingest_fundamentals(ticker)
         except Exception as exc:
+            if existing.empty or refresh:
+                error = str(exc)  # otherwise keep going with the cached figures
+        if error is not None:
             return {
                 "ticker": ticker,
-                "error": str(exc),
+                "error": error,
                 "ratios": {},
                 "raw": {},
                 "growth": {},
@@ -54,6 +62,8 @@ def compute_fundamental_ratios(
             }
 
     raw = latest_fundamental_values(ticker)
+    # Income and cash-flow lines as trailing-twelve-month totals, not the latest quarter
+    ttm_through = merge_ttm_values(raw, ticker)
     # Derive total liabilities when companies omit the tag but report Assets & Equity
     if raw.get("Liabilities") is None and raw.get("Assets") and raw.get("Equity"):
         raw["Liabilities"] = float(raw["Assets"]) - float(raw["Equity"])
@@ -146,7 +156,12 @@ def compute_fundamental_ratios(
         "growth": history,
         "cash_flow_history": cash_flow_history,
         "balance_sheet": balance_sheet,
+        # Income and cash-flow figures are 12-month totals through this quarter
+        "ttm_through": ttm_through,
         "disclaimer": (
+            "Income, margin, return and cash-flow ratios use trailing-twelve-month totals"
+            + (f" through {ttm_through}" if ttm_through else "")
+            + "; balance-sheet items are the latest reported. "
             "Ratios and balance sheet use SEC EDGAR XBRL tags joined to cached prices; "
             "line items may be missing when a company uses nonstandard tags. "
             "Market cap is approximated from shares × price when available."

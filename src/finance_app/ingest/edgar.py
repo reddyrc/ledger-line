@@ -219,7 +219,29 @@ def ingest_fundamentals(ticker: str) -> int:
         facts = fetch_company_facts(cik, client)
 
     rows = parse_company_facts(facts, ticker)
-    return upsert_fundamentals(rows)
+    count = upsert_fundamentals(rows)
+    _store_ttm_snapshot(ticker, facts)
+    return count
+
+
+def _store_ttm_snapshot(ticker: str, companyfacts: dict) -> None:
+    """Save trailing-twelve-month figures from the same download (screener, ratios).
+
+    The table above keeps one value per period end, so it can't tell a quarter from a
+    year-to-date figure; this snapshot keeps the proper 12-month totals.
+    """
+    from finance_app.db import load_ohlcv, upsert_fundamentals_ttm
+    from finance_app.metrics import multiples_history as mh
+
+    try:
+        prices = load_ohlcv(ticker)
+        raw = prices[prices["source"].isin(mh.RAW_CLOSE_SOURCES)] if not prices.empty else prices
+        splits = mh.detect_splits(raw) if not raw.empty else []
+        snap = mh.ttm_snapshot(mh.extract_facts(companyfacts), splits)
+        if snap:
+            upsert_fundamentals_ttm(ticker, snap)
+    except Exception:
+        pass  # ratios fall back to blanks; ingestion itself succeeded
 
 
 def latest_fundamental_values(ticker: str) -> dict[str, float]:
@@ -234,3 +256,63 @@ def latest_fundamental_values(ticker: str) -> dict[str, float]:
         g = group.sort_values("end_date")
         out[concept] = float(g.iloc[-1]["value"])
     return out
+
+
+# Canonical concept → trailing-twelve-month snapshot field (metrics.multiples_history).
+TTM_FLOW_FIELDS: dict[str, str] = {
+    "EPS": "ttm_eps",
+    "Revenue": "ttm_revenue",
+    "NetIncome": "ttm_net_income",
+    "GrossProfit": "ttm_gross_profit",
+    "OperatingIncome": "ttm_operating_income",
+    "IncomeTax": "ttm_income_tax",
+    "PreTaxIncome": "ttm_pretax_income",
+    "OperatingCashFlow": "ttm_ocf",
+    "CapEx": "ttm_capex",
+}
+TTM_INSTANT_FIELDS: dict[str, str] = {"Equity": "equity", "Shares": "shares"}
+
+
+def latest_ttm_values(ticker: str) -> tuple[dict[str, Optional[float]], Optional[str]]:
+    """Twelve-month income and cash-flow figures (plus equity and diluted shares) for ratios.
+
+    Returns (values keyed by canonical concept, the quarter they run through). Uses the
+    snapshot saved at ingest; without one, falls back to the latest 10-K full-year figures.
+    `latest_fundamental_values` is not usable for these: it can return one quarter or a
+    year-to-date total, depending on which fact was stored last.
+    """
+    from finance_app.db import load_fundamentals, load_fundamentals_ttm
+
+    snap = load_fundamentals_ttm(ticker)
+    if snap:
+        out = {k: snap.get(v) for k, v in TTM_FLOW_FIELDS.items()}
+        out.update({k: snap.get(v) for k, v in TTM_INSTANT_FIELDS.items()})
+        return out, snap.get("label")
+
+    df = load_fundamentals(ticker)
+    if df.empty:
+        return {}, None
+    annual = df[df["form"].astype(str).str.startswith("10-K") & (df["fp"] == "FY")]
+    out: dict[str, Optional[float]] = {k: None for k in TTM_FLOW_FIELDS}
+    for concept, group in annual.groupby("concept"):
+        if concept in TTM_FLOW_FIELDS or concept in TTM_INSTANT_FIELDS:
+            out[concept] = float(group.sort_values("end_date").iloc[-1]["value"])
+    fy = annual["fy"].dropna()
+    return out, (f"FY{int(fy.max())}" if not fy.empty else None)
+
+
+def merge_ttm_values(raw: dict[str, float], ticker: str) -> Optional[str]:
+    """Overwrite income/cash-flow values in `raw` with 12-month totals; returns the period label."""
+    ttm, label = latest_ttm_values(ticker)
+    if not ttm:
+        return None
+    for key in TTM_FLOW_FIELDS:
+        value = ttm.get(key)
+        if value is None:
+            raw.pop(key, None)  # better blank than a single quarter
+        else:
+            raw[key] = float(value)
+    for key in TTM_INSTANT_FIELDS:
+        if ttm.get(key) is not None:
+            raw[key] = float(ttm[key])
+    return label

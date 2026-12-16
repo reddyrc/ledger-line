@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS fundamentals (
     PRIMARY KEY (cik, concept, end_date, form)
 );
 
+CREATE TABLE IF NOT EXISTS fundamentals_ttm (
+    ticker TEXT PRIMARY KEY,
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS macro_series (
     series_id TEXT NOT NULL,
     date TEXT NOT NULL,
@@ -434,6 +440,33 @@ def load_fundamentals(ticker: str, concepts: Optional[list[str]] = None) -> pd.D
     """
     with get_conn() as conn:
         return pd.read_sql_query(sql, conn, params=params)
+
+
+def upsert_fundamentals_ttm(ticker: str, payload: dict[str, Any]) -> None:
+    """Latest trailing-twelve-month snapshot (see metrics.multiples_history.ttm_snapshot)."""
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO fundamentals_ttm(ticker, payload, updated_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(ticker) DO UPDATE SET
+                payload=excluded.payload, updated_at=excluded.updated_at
+            """,
+            (ticker.upper(), json.dumps(payload), datetime.now(timezone.utc).isoformat()),
+        )
+
+
+def load_fundamentals_ttm(ticker: str) -> Optional[dict[str, Any]]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT payload FROM fundamentals_ttm WHERE ticker = ?", (ticker.upper(),)
+        ).fetchone()
+    if not row:
+        return None
+    try:
+        return json.loads(row[0])
+    except (TypeError, ValueError):
+        return None
 
 
 def upsert_earnings_events(symbol: str, rows: list[tuple]) -> int:

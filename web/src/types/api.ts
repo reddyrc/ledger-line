@@ -150,6 +150,8 @@ export type FundamentalsResponse = {
   growth: Record<string, FundamentalsGrowthPoint[]>;
   cash_flow_history?: CashFlowHistoryPoint[];
   balance_sheet?: BalanceSheetPayload | null;
+  /** Income and cash-flow ratios are 12-month totals through this quarter, e.g. "Q3 FY2026". */
+  ttm_through?: string | null;
   disclaimer?: string;
   error?: string;
 };

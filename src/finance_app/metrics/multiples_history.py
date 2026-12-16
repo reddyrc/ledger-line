@@ -66,6 +66,18 @@ CONCEPTS: dict[str, tuple[tuple[str, ...], str, str]] = {
     ),
     "capex": (("PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"), "USD", "flow"),
     "net_income": (("NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersDiluted"), "USD", "flow"),
+    # Used by the fundamentals panel's margins and ROIC (trailing twelve months).
+    "gross_profit": (("GrossProfit",), "USD", "flow"),
+    "operating_income": (("OperatingIncomeLoss",), "USD", "flow"),
+    "income_tax": (("IncomeTaxExpenseBenefit",), "USD", "flow"),
+    "pretax_income": (
+        (
+            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+            "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+        ),
+        "USD",
+        "flow",
+    ),
     "shares": (
         (
             "WeightedAverageNumberOfDilutedSharesOutstanding",
@@ -78,6 +90,7 @@ CONCEPTS: dict[str, tuple[tuple[str, ...], str, str]] = {
 }
 
 METRICS = ("pe", "ps", "pb", "pfcf")
+TTM_EXTRAS = ("net_income", "gross_profit", "operating_income", "income_tax", "pretax_income")
 # When a quarter's figures start counting: its earnings release, or its period end.
 BASES = ("release", "period")
 # Heavy filers (banks issuing structured notes) spread their filing index over hundreds of
@@ -364,6 +377,7 @@ def build_reports(
         revenue, _ = series["revenue"].ttm(end)
         ocf, _ = series["ocf"].ttm(end)
         capex, _ = series["capex"].ttm(end)
+        extra = {f"ttm_{k}": series[k].ttm(end)[0] for k in TTM_EXTRAS}
         equity = series["equity"].instant(end)
         shares = series["shares"].latest(end)
         if shares is None:
@@ -396,9 +410,26 @@ def build_reports(
                 "ttm_fcf": (ocf - capex) if ocf is not None and capex is not None else None,
                 "equity": equity,
                 "shares": shares,
+                "ttm_ocf": ocf,
+                "ttm_capex": capex,
+                **extra,
             }
         )
     return sorted(reports, key=lambda r: r["release"])
+
+
+def ttm_snapshot(
+    facts: dict[str, dict], splits: list[tuple[dt.date, float]] = ()
+) -> Optional[dict[str, Any]]:
+    """Trailing-twelve-month figures as of the latest 10-Q/10-K (for screens and ratios)."""
+    reports = build_reports(facts, list(splits), [])
+    if not reports:
+        return None
+    latest = max(reports, key=lambda r: r["period_end"])
+    out = {k: v for k, v in latest.items() if k not in ("release", "release_source")}
+    out["period_end"] = latest["period_end"].isoformat()
+    out["filed"] = latest["filed"].isoformat()
+    return out
 
 
 def _calendar(symbol: str) -> tuple[list[dt.date], set[dt.date]]:

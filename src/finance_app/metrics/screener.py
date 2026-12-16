@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from finance_app.db import load_fundamentals, load_ohlcv
-from finance_app.ingest.edgar import latest_fundamental_values
+from finance_app.ingest.edgar import latest_fundamental_values, merge_ttm_values
 from finance_app.metrics.price_metrics import (
     cumulative_return,
     daily_returns,
@@ -92,6 +92,8 @@ def compute_screen_metrics(ticker: str) -> dict[str, Any]:
     if not raw and load_fundamentals(ticker).empty:
         # Prices ok but no fundamentals — still a valid row
         return out
+    # EPS, revenue and net income as trailing-twelve-month totals, not the latest quarter
+    merge_ttm_values(raw, ticker)
 
     eps = raw.get("EPS")
     equity = raw.get("Equity")
