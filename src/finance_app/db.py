@@ -619,10 +619,14 @@ def count_screen_snapshots() -> int:
 
 
 def screen_snapshot_tickers(*, ok_only: bool = True) -> set[str]:
-    """Tickers that already have a snapshot (by default only ones without an error)."""
+    """Tickers that already have a snapshot (by default only ones with a price).
+
+    A row with a price but a fundamentals error (say the company was delisted and SEC
+    no longer maps its ticker) is as complete as it will get, so it counts as done.
+    """
     sql = "SELECT ticker FROM screen_snapshots"
     if ok_only:
-        sql += " WHERE error IS NULL OR error = ''"
+        sql += " WHERE price IS NOT NULL"
     with get_conn() as conn:
         return {str(r["ticker"]) for r in conn.execute(sql).fetchall()}
 

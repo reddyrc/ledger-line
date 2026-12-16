@@ -45,6 +45,9 @@ def tiingo_configured() -> bool:
 # Skip Tiingo for a while and let callers fall back to the next price source.
 LIMIT_COOLDOWN_S = 15 * 60
 _NO_429 = _RETRY_STATUSES - {429}
+# A healthy Tiingo answer, even decades of daily bars, comes back in a few seconds.
+# Over its limit it can stall instead of refusing, so don't wait long for it.
+REQUEST_TIMEOUT = httpx.Timeout(20.0, connect=5.0)
 _cooldown_lock = threading.Lock()
 _cooldown_until = 0.0
 
@@ -89,19 +92,28 @@ def _get(
     params: Optional[dict[str, str]] = None,
     timeout: float = 30.0,
 ) -> Optional[httpx.Response]:
-    """GET from Tiingo, or None while (or because) the request limit is reached."""
+    """GET from Tiingo, or None while (or because) the request limit is reached.
+
+    No retries: the caller falls back to another price source, which is quicker than
+    waiting on Tiingo again.
+    """
     if tiingo_limited():
         return None
-    if httpx.Client is _REAL_HTTPX_CLIENT:
-        resp = get_with_retry(
-            get_shared_client(timeout), url, params=params, headers=_headers(key),
-            retry_statuses=_NO_429,
-        )
-    else:
-        with httpx.Client(timeout=timeout, trust_env=False) as client:
+    try:
+        if httpx.Client is _REAL_HTTPX_CLIENT:
             resp = get_with_retry(
-                client, url, params=params, headers=_headers(key), retry_statuses=_NO_429
+                get_shared_client(timeout), url, params=params, headers=_headers(key),
+                retry_statuses=_NO_429, max_retries=0, timeout=REQUEST_TIMEOUT,
             )
+        else:
+            with httpx.Client(timeout=REQUEST_TIMEOUT, trust_env=False) as client:
+                resp = get_with_retry(
+                    client, url, params=params, headers=_headers(key),
+                    retry_statuses=_NO_429, max_retries=0,
+                )
+    except httpx.TimeoutException:
+        _start_cooldown()
+        return None
     if _over_limit(resp):
         _start_cooldown()
         return None

@@ -326,3 +326,15 @@ def test_fallback_skips_tiingo_while_limited(no_cooldown, monkeypatch):
     df, source = ingest._fetch_with_fallback("AAPL", primary="tiingo")
     assert source == "yfinance" and not df.empty
     assert calls == ["stooq", "yfinance"]
+
+
+def test_a_stalled_request_starts_cooldown_without_retrying(no_cooldown):
+    import httpx
+
+    client = MagicMock()
+    client.__enter__.return_value = client
+    client.get.side_effect = httpx.ReadTimeout("stalled")
+    with patch("finance_app.ingest.prices_tiingo.httpx.Client", return_value=client):
+        assert fetch_tiingo_ohlcv("AAPL", api_key="k").empty
+    assert client.get.call_count == 1
+    assert no_cooldown.tiingo_limited()

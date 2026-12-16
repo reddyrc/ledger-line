@@ -94,8 +94,11 @@ def test_refresh_uses_yahoo_and_can_fill_only_the_gaps(tmp_path, monkeypatch):
     monkeypatch.setattr(scr, "ingest_fundamentals", lambda t: 0)
     monkeypatch.setattr(scr, "compute_screen_metrics", lambda t: {"ticker": t, "price": 1.0})
 
-    # AAA is done; BBB has a failed row, so it still counts as missing.
+    # AAA is done, EEE too (it has a price; only its SEC lookup failed);
+    # BBB has no price, so it still counts as missing.
+    universe.append({"ticker": "EEE", "name": "EEE", "sector": "X"})
     db.upsert_screen_snapshot({"ticker": "AAA", "price": 1.0})
+    db.upsert_screen_snapshot({"ticker": "EEE", "price": 1.0, "error": "fundamentals: No SEC CIK"})
     db.upsert_screen_snapshot({"ticker": "BBB", "error": "no_price_data"})
 
     out = scr.refresh_screener(limit=2, missing_only=True, sleep_s=0)
